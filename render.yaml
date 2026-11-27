@@ -9,7 +9,7 @@ services:
       - key: PROXYAPI_BASE_URL
         value: https://api.proxyapi.ru/v1
       - key: PROXYAPI_MODEL
-        value: anthropic/claude-haiku-5-5
+        value: anthropic/claude-haiku-4-5
       - key: PROXYAPI_KEY
         sync: false
       - key: RELAY_SECRET

@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("ai-relay")
 
-app = FastAPI(title="AI Relay Service", version="1.1.0")
+app = FastAPI(title="AI Relay Service", version="1.2.0")
 
 
 def _clean_env(name: str, default: str = "") -> str:
@@ -24,13 +24,18 @@ def _normalize_base_url(raw_url: str) -> str:
         return "https://api.proxyapi.ru/v1"
     if not u.startswith(("http://", "https://")):
         u = "https://" + u.lstrip("/")
-    return u.rstrip("/")
+    u = u.rstrip("/")
+    if u.endswith("/chat/completions"):
+        u = u[: -len("/chat/completions")]
+    return u
 
 
 RELAY_SECRET = _clean_env("RELAY_SECRET")
-PROXYAPI_KEY = _clean_env("PROXYAPI_KEY")
-PROXYAPI_BASE_URL = _normalize_base_url(_clean_env("PROXYAPI_BASE_URL", "https://api.proxyapi.ru/v1"))
-PROXYAPI_MODEL = _clean_env("PROXYAPI_MODEL", "anthropic/claude-haiku-5-5")
+PROXYAPI_KEY = _clean_env("PROXYAPI_KEY") or _clean_env("PROXYAPI_API_KEY")
+PROXYAPI_BASE_URL = _normalize_base_url(
+    _clean_env("PROXYAPI_BASE_URL", "https://api.proxyapi.ru/v1")
+)
+PROXYAPI_MODEL = _clean_env("PROXYAPI_MODEL", "anthropic/claude-haiku-4-5")
 PROXYAPI_FALLBACK_MODELS = [
     m.strip()
     for m in _clean_env("PROXYAPI_FALLBACK_MODELS", "").split(",")
