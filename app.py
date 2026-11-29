@@ -59,7 +59,7 @@ def get_ai_client() -> AsyncOpenAI:
     if not PROXYAPI_KEY:
         raise HTTPException(status_code=500, detail="PROXYAPI_KEY is not configured")
     if _ai_client is None:
-        http_client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=15.0))
+        http_client = httpx.AsyncClient(timeout=httpx.Timeout(75.0, connect=15.0))
         _ai_client = AsyncOpenAI(
             api_key=PROXYAPI_KEY,
             base_url=PROXYAPI_BASE_URL,
