@@ -13,7 +13,7 @@
 - **`RELAY_SECRET`** *(обязательная)* — секретный ключ для проверки запросов от бота (`X-Relay-Secret`).
 - **`PROXYAPI_KEY`** *(обязательная)* — API-ключ из личного кабинета ProxyAPI.
 - **`PROXYAPI_BASE_URL`** *(необязательная)* — по умолчанию `https://api.proxyapi.ru/v1`.
-- **`PROXYAPI_MODEL`** *(необязательная)* — по умолчанию `anthropic/claude-haiku-5-5`.
+- **`PROXYAPI_MODEL`** *(необязательная)* — по умолчанию `anthropic/claude-haiku-4-5`.
 - **`PROXYAPI_FALLBACK_MODELS`** *(необязательная)* — список резервных моделей через запятую.
 
 ### 2. В основном боте
