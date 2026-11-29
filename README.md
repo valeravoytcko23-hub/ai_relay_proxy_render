@@ -1,30 +1,16 @@
 # AI Relay Proxy (Прослойка между ботом и ProxyAPI)
 
-Сервис принимает запрос от вашего бота, проверяет секретный ключ, отправляет запрос в ProxyAPI и возвращает ответ обратно боту.
-
-## Цепочка работы
-`Пользователь в Telegram` -> `Основной бот` -> `AI Relay (Render)` -> `ProxyAPI` -> `AI Relay (Render)` -> `Основной бот` -> `Пользователь в Telegram`
-
----
+Сервис принимает запрос от вашего бота/бэкенда, проверяет секретный ключ, отправляет запрос в ProxyAPI и возвращает ответ обратно.
 
 ## Переменные окружения
 
-### 1. На Render (сервис прокси `ai-relay-proxy`)
-- **`RELAY_SECRET`** *(обязательная)* — секретный ключ для проверки запросов от бота (`X-Relay-Secret`).
-- **`PROXYAPI_KEY`** *(обязательная)* — API-ключ из личного кабинета ProxyAPI.
-- **`PROXYAPI_BASE_URL`** *(необязательная)* — по умолчанию `https://api.proxyapi.ru/v1`.
-- **`PROXYAPI_MODEL`** *(необязательная)* — по умолчанию `anthropic/claude-haiku-4-5`.
-- **`PROXYAPI_FALLBACK_MODELS`** *(необязательная)* — список резервных моделей через запятую.
+### На Render (`ai-relay-proxy`)
+- `RELAY_SECRET` — секретный ключ для проверки запросов (`X-Relay-Secret` или `Authorization: Bearer ...`).
+- `PROXYAPI_KEY` — API-ключ из личного кабинета ProxyAPI.
+- `PROXYAPI_BASE_URL` — по умолчанию `https://api.proxyapi.ru/v1`.
+- `PROXYAPI_MODEL` — по умолчанию `anthropic/claude-haiku-4-5`.
+- `PROXYAPI_FALLBACK_MODELS` — список резервных моделей через запятую.
 
-### 2. В основном боте
-- **`AI_RELAY_URL`** *(обязательная)* — адрес вашего сервиса на Render, например `https://ai-relay-proxy-render.onrender.com/v1/ask` (можно указать и базовый URL без `/v1/ask` — клиент допишет автоматически).
-- **`RELAY_SECRET`** *(обязательная)* — тот же секретный ключ, что и на Render.
-
----
-
-## Инструкция по запуску и проверке
-1. Залейте `app.py`, `requirements.txt`, `render.yaml`, `README.md` в репозиторий GitHub.
-2. На Render создайте **Web Service** из этого репозитория и задайте переменные окружения.
-3. Дождитесь статуса `Live` и проверьте `https://<ваш-сервис>.onrender.com/health`.
-4. В основном боте импортируйте `ask_ai_via_relay` (или `ask_ai_json_via_relay`) из `bot_client_example.py` и передавайте туда текст/промпт пользователя.
-5. На бесплатном тарифе Render сервис может засыпать при простое — для холодных стартов в клиенте уже заложены повторные попытки (`retries=2`) и таймаут `70s`, а для пинга можно дергать `/health`.
+### В сервисе бота / бэкенда (`SnapEat`)
+- `AI_RELAY_URL` — URL сервиса на Render (с `/v1/ask` или базовый URL).
+- `RELAY_SECRET` — тот же секретный ключ, что и на Render.

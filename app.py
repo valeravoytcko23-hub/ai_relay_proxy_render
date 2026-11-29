@@ -24,7 +24,7 @@ async def lifespan(_app: FastAPI):
         _ai_client = None
 
 
-app = FastAPI(title="AI Relay Service", version="1.3.0", lifespan=lifespan)
+app = FastAPI(title="AI Relay Service", version="1.4.0", lifespan=lifespan)
 
 
 def _clean_env(name: str, default: str = "") -> str:
@@ -77,7 +77,7 @@ class RelayRequest(BaseModel):
     )
     temperature: float = Field(default=0.3, ge=0.0, le=2.0)
     model: str | None = Field(default=None, max_length=120)
-    image_base64: str | None = Field(default=None, max_length=4_500_000)
+    image_base64: str | None = Field(default=None, max_length=8_000_000)
     image_mime: str = Field(default="image/jpeg", max_length=50)
     json_mode: bool = Field(default=False)
 
@@ -187,9 +187,8 @@ async def health():
         "ok": True,
         "service": "ai-relay",
         "version": app.version,
-        "model": PROXYAPI_MODEL,
-        "fallback_models": PROXYAPI_FALLBACK_MODELS,
-        "base_url": PROXYAPI_BASE_URL,
+        "model_configured": bool(PROXYAPI_MODEL),
+        "fallback_count": len(PROXYAPI_FALLBACK_MODELS),
         "key_configured": bool(PROXYAPI_KEY),
         "secret_configured": bool(RELAY_SECRET),
     }
@@ -216,10 +215,10 @@ async def ask(
             return {"ok": True, "model": target_model, "answer": answer, "usage": usage}
         except Exception as e:
             status = getattr(e, "status_code", None)
-            err_txt = f"{target_model}: {str(e).strip()[:220]}"
+            err_txt = f"{target_model}: {str(e).strip()[:160]}"
             errors.append(err_txt)
             log.warning("Relay attempt failed for %s (status=%s)", err_txt, status)
             if status in (401, 403):
                 break
 
-    raise HTTPException(status_code=502, detail="ProxyAPI error: " + " | ".join(errors))
+    raise HTTPException(status_code=502, detail="AI Relay upstream error")
