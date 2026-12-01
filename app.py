@@ -1,6 +1,9 @@
 import hmac
 import logging
 import os
+import asyncio
+import base64
+import time
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -24,7 +27,7 @@ async def lifespan(_app: FastAPI):
         _ai_client = None
 
 
-app = FastAPI(title="AI Relay Service", version="1.4.0", lifespan=lifespan)
+app = FastAPI(title="AI Relay Service", version="1.5.1", lifespan=lifespan)
 
 
 def _clean_env(name: str, default: str = "") -> str:
@@ -52,6 +55,24 @@ PROXYAPI_MODEL = _clean_env("PROXYAPI_MODEL", "anthropic/claude-haiku-4-5")
 PROXYAPI_FALLBACK_MODELS = [
     m.strip() for m in _clean_env("PROXYAPI_FALLBACK_MODELS", "").split(",") if m.strip()
 ]
+DEFAULT_MAX_TOKENS = max(64, min(8192, int(_clean_env("RELAY_DEFAULT_MAX_TOKENS", "1200") or "1200")))
+MAX_TOKENS_CAP = max(64, min(8192, int(_clean_env("RELAY_MAX_TOKENS_CAP", "1200") or "1200")))
+MAX_CONCURRENT_REQUESTS = max(1, min(32, int(_clean_env("RELAY_MAX_CONCURRENT_REQUESTS", "4") or "4")))
+QUEUE_TIMEOUT_SEC = max(1, min(60, int(_clean_env("RELAY_QUEUE_TIMEOUT_SEC", "20") or "20")))
+TRANSCRIBE_MODEL = _clean_env("RELAY_TRANSCRIBE_MODEL", "whisper-1")
+_request_semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
+
+
+@asynccontextmanager
+async def _upstream_slot():
+    try:
+        await asyncio.wait_for(_request_semaphore.acquire(), timeout=QUEUE_TIMEOUT_SEC)
+    except TimeoutError:
+        raise HTTPException(status_code=503, detail="AI Relay is busy; retry shortly")
+    try:
+        yield
+    finally:
+        _request_semaphore.release()
 
 
 def get_ai_client() -> AsyncOpenAI:
@@ -69,6 +90,12 @@ def get_ai_client() -> AsyncOpenAI:
     return _ai_client
 
 
+class RelayTranscriptionRequest(BaseModel):
+    audio_base64: str = Field(min_length=16, max_length=6_000_000)
+    audio_mime: str = Field(default="audio/ogg", max_length=80)
+    filename: str = Field(default="voice.ogg", max_length=100)
+
+
 class RelayRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=12000)
     system_prompt: str = Field(
@@ -76,6 +103,7 @@ class RelayRequest(BaseModel):
         max_length=4000,
     )
     temperature: float = Field(default=0.3, ge=0.0, le=2.0)
+    max_tokens: int | None = Field(default=None, ge=64, le=8192)
     model: str | None = Field(default=None, max_length=120)
     image_base64: str | None = Field(default=None, max_length=8_000_000)
     image_mime: str = Field(default="image/jpeg", max_length=50)
@@ -142,10 +170,15 @@ def _verify_secret(x_relay_secret: str, authorization: str) -> None:
 
 
 async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_content: Any):
-    use_json = req.json_mode and not req.image_base64
+    is_claude = "claude" in model.lower()
+    use_json = req.json_mode and not req.image_base64 and not is_claude
+    requested_max_tokens = req.max_tokens if req.max_tokens is not None else DEFAULT_MAX_TOKENS
+    # Server-side hard cap: a client cannot accidentally request an unbounded response.
+    effective_max_tokens = max(64, min(int(requested_max_tokens), MAX_TOKENS_CAP))
     kwargs: dict[str, Any] = {
         "model": model,
         "temperature": req.temperature,
+        "max_tokens": effective_max_tokens,
         "messages": [
             {"role": "system", "content": req.system_prompt},
             {"role": "user", "content": user_content},
@@ -157,6 +190,8 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
     try:
         resp = await client.chat.completions.create(**kwargs)
     except Exception as e:
+        # Some OpenAI-compatible endpoints do not implement response_format.
+        # Retry without JSON mode, but NEVER drop max_tokens: it is our cost guard.
         if use_json and getattr(e, "status_code", None) in (400, 422):
             kwargs.pop("response_format", None)
             resp = await client.chat.completions.create(**kwargs)
@@ -189,6 +224,11 @@ async def health():
         "version": app.version,
         "model_configured": bool(PROXYAPI_MODEL),
         "fallback_count": len(PROXYAPI_FALLBACK_MODELS),
+        "default_max_tokens": DEFAULT_MAX_TOKENS,
+        "max_tokens_cap": MAX_TOKENS_CAP,
+        "max_concurrent_requests": MAX_CONCURRENT_REQUESTS,
+        "queue_timeout_sec": QUEUE_TIMEOUT_SEC,
+        "transcription_configured": bool(PROXYAPI_KEY),
         "key_configured": bool(PROXYAPI_KEY),
         "secret_configured": bool(RELAY_SECRET),
     }
@@ -211,8 +251,19 @@ async def ask(
 
     for target_model in models:
         try:
-            answer, usage = await _call_model(client, target_model, req, user_content)
-            return {"ok": True, "model": target_model, "answer": answer, "usage": usage}
+            async with _upstream_slot():
+                answer, usage = await _call_model(client, target_model, req, user_content)
+            log.info(
+                "Relay success model=%s usage=%s",
+                target_model,
+                usage,
+            )
+            return {
+                "ok": True,
+                "model": target_model,
+                "answer": answer,
+                "usage": usage,
+            }
         except Exception as e:
             status = getattr(e, "status_code", None)
             err_txt = f"{target_model}: {str(e).strip()[:160]}"
@@ -222,3 +273,39 @@ async def ask(
                 break
 
     raise HTTPException(status_code=502, detail="AI Relay upstream error")
+
+
+@app.post("/v1/transcribe")
+async def transcribe(
+    req: RelayTranscriptionRequest,
+    x_relay_secret: str = Header(default=""),
+    authorization: str = Header(default=""),
+):
+    """Optional audio-transcription path. Unsupported upstreams fail cleanly so the bot can use its fallback providers."""
+    _verify_secret(x_relay_secret, authorization)
+    try:
+        raw = base64.b64decode(req.audio_base64, validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid audio encoding")
+    if not raw or len(raw) > 4_000_000:
+        raise HTTPException(status_code=413, detail="Audio file is too large")
+    mime = (req.audio_mime or "audio/ogg").lower()
+    if not mime.startswith("audio/"):
+        raise HTTPException(status_code=415, detail="Unsupported audio type")
+    client = get_ai_client()
+    started = time.monotonic()
+    try:
+        async with _upstream_slot():
+            result = await client.audio.transcriptions.create(
+                model=TRANSCRIBE_MODEL,
+                file=(req.filename or "voice.ogg", raw, mime),
+                language="ru",
+            )
+        transcript = (getattr(result, "text", "") or "").strip()
+        if not transcript:
+            raise RuntimeError("Empty transcription")
+        log.info("Relay transcription success model=%s bytes=%s duration_ms=%s", TRANSCRIBE_MODEL, len(raw), int((time.monotonic()-started)*1000))
+        return {"ok": True, "text": transcript, "model": TRANSCRIBE_MODEL}
+    except Exception as exc:
+        log.warning("Relay transcription unavailable: %s", str(exc)[:180])
+        raise HTTPException(status_code=502, detail="Transcription upstream unavailable")

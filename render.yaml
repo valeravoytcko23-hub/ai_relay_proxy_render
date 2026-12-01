@@ -2,7 +2,7 @@ services:
   - type: web
     name: ai-relay-proxy
     runtime: python
-    plan: free
+    plan: starter
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
@@ -13,7 +13,19 @@ services:
         sync: false
       - key: PROXYAPI_KEY
         sync: false
+      - key: PROXYAPI_BASE_URL
+        value: "https://api.proxyapi.ru/v1"
       - key: PROXYAPI_MODEL
         value: "anthropic/claude-haiku-4-5"
       - key: PROXYAPI_FALLBACK_MODELS
         value: ""
+      - key: RELAY_DEFAULT_MAX_TOKENS
+        value: "900"
+      - key: RELAY_MAX_TOKENS_CAP
+        value: "1800"
+      - key: RELAY_MAX_CONCURRENT_REQUESTS
+        value: "4"
+      - key: RELAY_QUEUE_TIMEOUT_SEC
+        value: "20"
+      - key: RELAY_TRANSCRIBE_MODEL
+        value: "whisper-1"

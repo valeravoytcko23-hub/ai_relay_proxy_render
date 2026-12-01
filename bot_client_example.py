@@ -36,8 +36,9 @@ def _strip_json_fences(raw_text: str) -> str:
 
 async def ask_ai_via_relay(
     prompt: str,
-    system_prompt: str = "Ты полезный ассистент.",
+    system_prompt: str = "Ты полезный ассистент. Отвечай кратко и по делу.",
     temperature: float = 0.3,
+    max_tokens: int | None = 1200,
     model: str | None = None,
     image_base64: str | None = None,
     image_mime: str = "image/jpeg",
@@ -45,10 +46,6 @@ async def ask_ai_via_relay(
     retries: int = 2,
     timeout_sec: float = 70.0,
 ) -> str:
-    """
-    Отправляет запрос из основного бота в AI Relay Service на Render
-    и возвращает текстовый ответ модели.
-    """
     endpoint = _normalize_relay_url(AI_RELAY_URL)
     if not endpoint or not RELAY_SECRET:
         raise RuntimeError("AI_RELAY_URL или RELAY_SECRET не заданы в переменных окружения бота")
@@ -63,6 +60,8 @@ async def ask_ai_via_relay(
         "temperature": temperature,
         "json_mode": json_mode,
     }
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
     if model:
         payload["model"] = model
     if image_base64:
@@ -102,15 +101,14 @@ async def ask_ai_json_via_relay(
     prompt: str,
     system_prompt: str = "Отвечай строго валидным JSON без markdown.",
     temperature: float = 0.2,
+    max_tokens: int | None = 1200,
     model: str | None = None,
 ) -> dict[str, Any]:
-    """
-    Удобная обёртка для задач бота, которым нужен распарсенный JSON (например, список блюд/КБЖУ).
-    """
     raw = await ask_ai_via_relay(
         prompt=prompt,
         system_prompt=system_prompt,
         temperature=temperature,
+        max_tokens=max_tokens,
         model=model,
         json_mode=True,
     )

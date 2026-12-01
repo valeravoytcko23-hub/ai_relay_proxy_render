@@ -1,16 +1,17 @@
-# AI Relay Proxy (Прослойка между ботом и ProxyAPI)
+# SnapEat AI Relay
 
-Сервис принимает запрос от вашего бота/бэкенда, проверяет секретный ключ, отправляет запрос в ProxyAPI и возвращает ответ обратно.
+Отдельный FastAPI-сервис, который принимает запросы от SnapEat, проверяет `RELAY_SECRET`, вызывает ProxyAPI и возвращает `answer`, `model` и `usage`.
 
 ## Переменные окружения
 
-### На Render (`ai-relay-proxy`)
-- `RELAY_SECRET` — секретный ключ для проверки запросов (`X-Relay-Secret` или `Authorization: Bearer ...`).
-- `PROXYAPI_KEY` — API-ключ из личного кабинета ProxyAPI.
+- `RELAY_SECRET` — общий секрет, совпадает с настройкой в основном SnapEat.
+- `PROXYAPI_KEY` — ключ ProxyAPI.
 - `PROXYAPI_BASE_URL` — по умолчанию `https://api.proxyapi.ru/v1`.
-- `PROXYAPI_MODEL` — по умолчанию `anthropic/claude-haiku-4-5`.
-- `PROXYAPI_FALLBACK_MODELS` — список резервных моделей через запятую.
+- `PROXYAPI_MODEL` — основная модель, по умолчанию `anthropic/claude-haiku-4-5`.
+- `PROXYAPI_FALLBACK_MODELS` — необязательные резервные модели через запятую.
+- `RELAY_DEFAULT_MAX_TOKENS` — лимит по умолчанию, 1200.
+- `RELAY_MAX_TOKENS_CAP` — серверный жёсткий предел, 1200.
 
-### В сервисе бота / бэкенда (`SnapEat`)
-- `AI_RELAY_URL` — URL сервиса на Render (с `/v1/ask` или базовый URL).
-- `RELAY_SECRET` — тот же секретный ключ, что и на Render.
+`/health` показывает состояние конфигурации и оба лимита. `POST /v1/ask` требует `X-Relay-Secret` или `Authorization: Bearer ...`.
+
+Развёртывание: `pip install -r requirements.txt`, затем `uvicorn app:app --host 0.0.0.0 --port $PORT`.
