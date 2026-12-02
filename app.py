@@ -27,7 +27,7 @@ async def lifespan(_app: FastAPI):
         _ai_client = None
 
 
-app = FastAPI(title="AI Relay Service", version="1.6.0", lifespan=lifespan)
+app = FastAPI(title="AI Relay Service", version="1.7.0", lifespan=lifespan)
 
 
 def _clean_env(name: str, default: str = "") -> str:
@@ -60,8 +60,8 @@ ALLOW_EXPENSIVE_FALLBACKS = _clean_env("PROXYAPI_ALLOW_EXPENSIVE_FALLBACKS", "0"
     "1", "true", "yes", "on"
 )
 SAFE_DEFAULT_MODEL = "inclusionai/ling-3.0-flash"
-DEFAULT_MAX_TOKENS = max(64, min(8192, int(_clean_env("RELAY_DEFAULT_MAX_TOKENS", "900") or "1200")))
-MAX_TOKENS_CAP = max(64, min(8192, int(_clean_env("RELAY_MAX_TOKENS_CAP", "1200") or "1200")))
+DEFAULT_MAX_TOKENS = max(64, min(8192, int(_clean_env("RELAY_DEFAULT_MAX_TOKENS", "4096") or "4096")))
+MAX_TOKENS_CAP = max(64, min(8192, int(_clean_env("RELAY_MAX_TOKENS_CAP", "8192") or "8192")))
 MAX_CONCURRENT_REQUESTS = max(1, min(32, int(_clean_env("RELAY_MAX_CONCURRENT_REQUESTS", "4") or "4")))
 QUEUE_TIMEOUT_SEC = max(1, min(60, int(_clean_env("RELAY_QUEUE_TIMEOUT_SEC", "6") or "20")))
 TRANSCRIBE_MODEL = _clean_env("RELAY_TRANSCRIBE_MODEL", "whisper-1")
@@ -85,7 +85,7 @@ def get_ai_client() -> AsyncOpenAI:
     if not PROXYAPI_KEY:
         raise HTTPException(status_code=500, detail="PROXYAPI_KEY is not configured")
     if _ai_client is None:
-        http_client = httpx.AsyncClient(timeout=httpx.Timeout(18.0, connect=5.0), limits=httpx.Limits(max_connections=8, max_keepalive_connections=4))
+        http_client = httpx.AsyncClient(timeout=httpx.Timeout(65.0, connect=5.0), limits=httpx.Limits(max_connections=8, max_keepalive_connections=4))
         _ai_client = AsyncOpenAI(
             api_key=PROXYAPI_KEY,
             base_url=PROXYAPI_BASE_URL,
