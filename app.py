@@ -27,7 +27,7 @@ async def lifespan(_app: FastAPI):
         _ai_client = None
 
 
-app = FastAPI(title="AI Relay Service", version="1.5.1", lifespan=lifespan)
+app = FastAPI(title="AI Relay Service", version="1.6.0", lifespan=lifespan)
 
 
 def _clean_env(name: str, default: str = "") -> str:
@@ -226,6 +226,10 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
             raise
 
     choice = (resp.choices or [None])[0]
+    if choice is None:
+        raise RuntimeError("Empty choices from model")
+    if getattr(choice, "finish_reason", None) == "length":
+        raise RuntimeError("Model response truncated at max_tokens")
     msg = getattr(choice, "message", None)
     answer = _extract_message_text(getattr(msg, "content", None))
     if not answer:
@@ -298,7 +302,9 @@ async def ask(
             error_type = type(e).__name__
             err_txt = f"{target_model}: {error_type}"
             errors.append(err_txt)
-            log.warning("Relay attempt failed model=%s type=%s status=%s", target_model, error_type, status)
+            cause = getattr(e, "__cause__", None) or getattr(e, "__context__", None)
+            cause_type = type(cause).__name__ if cause is not None else "none"
+            log.warning("Relay attempt failed model=%s type=%s cause=%s status=%s", target_model, error_type, cause_type, status)
             if status in (401, 403):
                 raise HTTPException(status_code=502, detail="AI Relay authentication failed upstream")
             if error_type in {"APITimeoutError", "TimeoutException", "ReadTimeout", "ConnectTimeout"}:
