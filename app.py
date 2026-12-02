@@ -60,10 +60,10 @@ ALLOW_EXPENSIVE_FALLBACKS = _clean_env("PROXYAPI_ALLOW_EXPENSIVE_FALLBACKS", "0"
     "1", "true", "yes", "on"
 )
 SAFE_DEFAULT_MODEL = "inclusionai/ling-3.0-flash"
-DEFAULT_MAX_TOKENS = max(64, min(8192, int(_clean_env("RELAY_DEFAULT_MAX_TOKENS", "1200") or "1200")))
+DEFAULT_MAX_TOKENS = max(64, min(8192, int(_clean_env("RELAY_DEFAULT_MAX_TOKENS", "900") or "1200")))
 MAX_TOKENS_CAP = max(64, min(8192, int(_clean_env("RELAY_MAX_TOKENS_CAP", "1200") or "1200")))
 MAX_CONCURRENT_REQUESTS = max(1, min(32, int(_clean_env("RELAY_MAX_CONCURRENT_REQUESTS", "4") or "4")))
-QUEUE_TIMEOUT_SEC = max(1, min(60, int(_clean_env("RELAY_QUEUE_TIMEOUT_SEC", "20") or "20")))
+QUEUE_TIMEOUT_SEC = max(1, min(60, int(_clean_env("RELAY_QUEUE_TIMEOUT_SEC", "6") or "20")))
 TRANSCRIBE_MODEL = _clean_env("RELAY_TRANSCRIBE_MODEL", "whisper-1")
 _request_semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
 
@@ -85,7 +85,7 @@ def get_ai_client() -> AsyncOpenAI:
     if not PROXYAPI_KEY:
         raise HTTPException(status_code=500, detail="PROXYAPI_KEY is not configured")
     if _ai_client is None:
-        http_client = httpx.AsyncClient(timeout=httpx.Timeout(75.0, connect=15.0))
+        http_client = httpx.AsyncClient(timeout=httpx.Timeout(18.0, connect=5.0), limits=httpx.Limits(max_connections=8, max_keepalive_connections=4))
         _ai_client = AsyncOpenAI(
             api_key=PROXYAPI_KEY,
             base_url=PROXYAPI_BASE_URL,
@@ -96,7 +96,7 @@ def get_ai_client() -> AsyncOpenAI:
 
 
 class RelayTranscriptionRequest(BaseModel):
-    audio_base64: str = Field(min_length=16, max_length=6_000_000)
+    audio_base64: str = Field(min_length=16, max_length=5_500_000)
     audio_mime: str = Field(default="audio/ogg", max_length=80)
     filename: str = Field(default="voice.ogg", max_length=100)
 
@@ -110,7 +110,7 @@ class RelayRequest(BaseModel):
     temperature: float = Field(default=0.3, ge=0.0, le=2.0)
     max_tokens: int | None = Field(default=None, ge=64, le=8192)
     model: str | None = Field(default=None, max_length=120)
-    image_base64: str | None = Field(default=None, max_length=8_000_000)
+    image_base64: str | None = Field(default=None, max_length=5_500_000)
     image_mime: str = Field(default="image/jpeg", max_length=50)
     json_mode: bool = Field(default=False)
 
@@ -136,15 +136,24 @@ def _build_user_content(req: RelayRequest) -> Any:
     mime = (req.image_mime or "image/jpeg").strip().lower()
     if raw_b64.startswith("data:"):
         head, sep, rest = raw_b64.partition(",")
-        if sep:
-            if ";" in head:
-                parsed_mime = head[5:].split(";", 1)[0].strip().lower()
-                if parsed_mime:
-                    mime = parsed_mime
-            raw_b64 = rest.strip()
+        if not sep:
+            raise HTTPException(status_code=400, detail="Invalid image data URL")
+        parsed_mime = head[5:].split(";", 1)[0].strip().lower()
+        if parsed_mime:
+            mime = parsed_mime
+        raw_b64 = rest.strip()
+    if mime not in {"image/jpeg", "image/png", "image/webp", "image/gif"}:
+        raise HTTPException(status_code=415, detail="Unsupported image type")
+    try:
+        image_bytes = base64.b64decode(raw_b64, validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid image encoding")
+    if not image_bytes or len(image_bytes) > 4_000_000:
+        raise HTTPException(status_code=413, detail="Image is too large")
+    normalized_b64 = base64.b64encode(image_bytes).decode("ascii")
 
     return [
-        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{raw_b64}"}},
+        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{normalized_b64}"}},
         {"type": "text", "text": text_part},
     ]
 
@@ -286,12 +295,16 @@ async def ask(
             }
         except Exception as e:
             status = getattr(e, "status_code", None)
-            err_txt = f"{target_model}: {str(e).strip()[:160]}"
+            error_type = type(e).__name__
+            err_txt = f"{target_model}: {error_type}"
             errors.append(err_txt)
-            log.warning("Relay attempt failed for %s (status=%s)", err_txt, status)
+            log.warning("Relay attempt failed model=%s type=%s status=%s", target_model, error_type, status)
             if status in (401, 403):
-                break
-
+                raise HTTPException(status_code=502, detail="AI Relay authentication failed upstream")
+            if error_type in {"APITimeoutError", "TimeoutException", "ReadTimeout", "ConnectTimeout"}:
+                raise HTTPException(status_code=504, detail="AI provider timed out")
+            if error_type in {"APIConnectionError", "ConnectError", "NetworkError"}:
+                raise HTTPException(status_code=503, detail="AI provider connection unavailable")
     raise HTTPException(status_code=502, detail="AI Relay upstream error")
 
 
