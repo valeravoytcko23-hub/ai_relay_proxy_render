@@ -149,7 +149,7 @@ def _build_user_content(req: RelayRequest) -> Any:
                     mime = parsed_mime
             raw_b64 = rest.strip()
 
-    if not mime.startswith("image/"):
+    if mime not in {"image/jpeg", "image/png", "image/webp", "image/gif"}:
         raise HTTPException(status_code=415, detail="Unsupported image type")
     try:
         raw_image = base64.b64decode(raw_b64, validate=True)
