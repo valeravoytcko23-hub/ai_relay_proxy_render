@@ -297,6 +297,8 @@ async def ask(
                 "answer": answer,
                 "usage": usage,
             }
+        except HTTPException:
+            raise
         except Exception as e:
             status = getattr(e, "status_code", None)
             error_type = type(e).__name__
