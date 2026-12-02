@@ -51,7 +51,7 @@ PROXYAPI_KEY = _clean_env("PROXYAPI_KEY") or _clean_env("PROXYAPI_API_KEY")
 PROXYAPI_BASE_URL = _normalize_base_url(
     _clean_env("PROXYAPI_BASE_URL", "https://api.proxyapi.ru/v1")
 )
-PROXYAPI_MODEL = _clean_env("PROXYAPI_MODEL", "anthropic/claude-haiku-4-5")
+PROXYAPI_MODEL = _clean_env("PROXYAPI_MODEL", "inclusionai/ling-3.0-flash")
 PROXYAPI_FALLBACK_MODELS = [
     m.strip() for m in _clean_env("PROXYAPI_FALLBACK_MODELS", "").split(",") if m.strip()
 ]
@@ -146,7 +146,11 @@ def _build_user_content(req: RelayRequest) -> Any:
 
 def _candidate_models(requested_model: str | None) -> list[str]:
     ordered: list[str] = []
-    for m in [requested_model, PROXYAPI_MODEL, *PROXYAPI_FALLBACK_MODELS]:
+    # The caller may choose a task-specific model (text vs. vision).
+    # In that case, do not silently fall back to the legacy configured
+    # primary model: it may be substantially more expensive.
+    candidates = [requested_model, *PROXYAPI_FALLBACK_MODELS] if requested_model else [PROXYAPI_MODEL, *PROXYAPI_FALLBACK_MODELS]
+    for m in candidates:
         cleaned = (m or "").strip()
         if cleaned and cleaned not in ordered:
             ordered.append(cleaned)
