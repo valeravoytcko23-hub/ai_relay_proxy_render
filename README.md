@@ -9,8 +9,8 @@
 - `PROXYAPI_BASE_URL` — по умолчанию `https://api.proxyapi.ru/v1`.
 - `PROXYAPI_MODEL` — основная модель, по умолчанию `anthropic/claude-haiku-4-5`.
 - `PROXYAPI_FALLBACK_MODELS` — необязательные резервные модели через запятую.
-- `RELAY_DEFAULT_MAX_TOKENS` — лимит по умолчанию, 1200.
-- `RELAY_MAX_TOKENS_CAP` — серверный жёсткий предел, 1200.
+- `RELAY_DEFAULT_MAX_TOKENS` — лимит по умолчанию, 1200 (в текущем Render-конфиге — 900).
+- `RELAY_MAX_TOKENS_CAP` — серверный жёсткий предел, 1200 (в текущем Render-конфиге — 1800).
 
 `/health` показывает состояние конфигурации и оба лимита. `POST /v1/ask` требует `X-Relay-Secret` или `Authorization: Bearer ...`.
 
