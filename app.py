@@ -27,11 +27,21 @@ async def lifespan(_app: FastAPI):
         _ai_client = None
 
 
-app = FastAPI(title="AI Relay Service", version="1.5.1", lifespan=lifespan)
+app = FastAPI(title="AI Relay Service", version="1.5.2", lifespan=lifespan)
 
 
 def _clean_env(name: str, default: str = "") -> str:
     return (os.getenv(name) or default).strip().strip('"').strip("'")
+
+
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = _clean_env(name, str(default))
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        log.warning("Invalid integer setting %s=%r; using default %s", name, raw, default)
+        value = default
+    return max(minimum, min(maximum, value))
 
 
 def _normalize_base_url(raw_url: str) -> str:
@@ -55,10 +65,10 @@ PROXYAPI_MODEL = _clean_env("PROXYAPI_MODEL", "anthropic/claude-haiku-4-5")
 PROXYAPI_FALLBACK_MODELS = [
     m.strip() for m in _clean_env("PROXYAPI_FALLBACK_MODELS", "").split(",") if m.strip()
 ]
-DEFAULT_MAX_TOKENS = max(64, min(8192, int(_clean_env("RELAY_DEFAULT_MAX_TOKENS", "1200") or "1200")))
-MAX_TOKENS_CAP = max(64, min(8192, int(_clean_env("RELAY_MAX_TOKENS_CAP", "1200") or "1200")))
-MAX_CONCURRENT_REQUESTS = max(1, min(32, int(_clean_env("RELAY_MAX_CONCURRENT_REQUESTS", "4") or "4")))
-QUEUE_TIMEOUT_SEC = max(1, min(60, int(_clean_env("RELAY_QUEUE_TIMEOUT_SEC", "20") or "20")))
+DEFAULT_MAX_TOKENS = _env_int("RELAY_DEFAULT_MAX_TOKENS", 1200, 64, 8192)
+MAX_TOKENS_CAP = _env_int("RELAY_MAX_TOKENS_CAP", 1200, 64, 8192)
+MAX_CONCURRENT_REQUESTS = _env_int("RELAY_MAX_CONCURRENT_REQUESTS", 4, 1, 32)
+QUEUE_TIMEOUT_SEC = _env_int("RELAY_QUEUE_TIMEOUT_SEC", 20, 1, 60)
 TRANSCRIBE_MODEL = _clean_env("RELAY_TRANSCRIBE_MODEL", "whisper-1")
 _request_semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
 
@@ -116,8 +126,9 @@ def _extract_message_text(content: Any) -> str:
     if isinstance(content, list):
         chunks: list[str] = []
         for part in content:
-            if isinstance(part, dict) and isinstance(part.get("text"), str):
-                chunks.append(part["text"])
+            value = part.get("text") if isinstance(part, dict) else getattr(part, "text", None)
+            if isinstance(value, str):
+                chunks.append(value)
         return "".join(chunks).strip()
     return ""
 
@@ -137,6 +148,15 @@ def _build_user_content(req: RelayRequest) -> Any:
                 if parsed_mime:
                     mime = parsed_mime
             raw_b64 = rest.strip()
+
+    if not mime.startswith("image/"):
+        raise HTTPException(status_code=415, detail="Unsupported image type")
+    try:
+        raw_image = base64.b64decode(raw_b64, validate=True)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid image encoding")
+    if not raw_image or len(raw_image) > 6_000_000:
+        raise HTTPException(status_code=413, detail="Image file is too large")
 
     return [
         {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{raw_b64}"}},
@@ -264,6 +284,8 @@ async def ask(
                 "answer": answer,
                 "usage": usage,
             }
+        except HTTPException:
+            raise
         except Exception as e:
             status = getattr(e, "status_code", None)
             err_txt = f"{target_model}: {str(e).strip()[:160]}"
@@ -306,6 +328,8 @@ async def transcribe(
             raise RuntimeError("Empty transcription")
         log.info("Relay transcription success model=%s bytes=%s duration_ms=%s", TRANSCRIBE_MODEL, len(raw), int((time.monotonic()-started)*1000))
         return {"ok": True, "text": transcript, "model": TRANSCRIBE_MODEL}
+    except HTTPException:
+        raise
     except Exception as exc:
         log.warning("Relay transcription unavailable: %s", str(exc)[:180])
         raise HTTPException(status_code=502, detail="Transcription upstream unavailable")
