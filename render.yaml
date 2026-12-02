@@ -22,7 +22,7 @@ services:
       - key: RELAY_DEFAULT_MAX_TOKENS
         value: "900"
       - key: RELAY_MAX_TOKENS_CAP
-        value: "1800"
+        value: "1200"
       - key: RELAY_MAX_CONCURRENT_REQUESTS
         value: "4"
       - key: RELAY_QUEUE_TIMEOUT_SEC
