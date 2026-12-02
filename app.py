@@ -235,6 +235,8 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
 
 @app.get("/")
 @app.get("/health")
+@app.head("/")
+@app.head("/health")
 async def health():
     return {
         "ok": True,
