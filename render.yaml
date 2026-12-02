@@ -2,7 +2,7 @@ services:
   - type: web
     name: ai-relay-proxy
     runtime: python
-    plan: starter
+    plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
@@ -16,7 +16,7 @@ services:
       - key: PROXYAPI_BASE_URL
         value: "https://api.proxyapi.ru/v1"
       - key: PROXYAPI_MODEL
-        value: "anthropic/claude-haiku-4-5"
+        value: "inclusionai/ling-3.0-flash"
       - key: PROXYAPI_FALLBACK_MODELS
         value: ""
       - key: RELAY_DEFAULT_MAX_TOKENS
