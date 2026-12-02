@@ -20,7 +20,7 @@ services:
       - key: PROXYAPI_FALLBACK_MODELS
         value: ""
       - key: RELAY_DEFAULT_MAX_TOKENS
-        value: "4096"
+        value: "900"
       - key: RELAY_MAX_TOKENS_CAP
         value: "8192"
       - key: RELAY_MAX_CONCURRENT_REQUESTS
