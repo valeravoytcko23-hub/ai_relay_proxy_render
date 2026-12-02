@@ -55,6 +55,11 @@ PROXYAPI_MODEL = _clean_env("PROXYAPI_MODEL", "inclusionai/ling-3.0-flash")
 PROXYAPI_FALLBACK_MODELS = [
     m.strip() for m in _clean_env("PROXYAPI_FALLBACK_MODELS", "").split(",") if m.strip()
 ]
+# Claude can be enabled deliberately, but is excluded from automatic routing by default.
+ALLOW_EXPENSIVE_FALLBACKS = _clean_env("PROXYAPI_ALLOW_EXPENSIVE_FALLBACKS", "0").lower() in (
+    "1", "true", "yes", "on"
+)
+SAFE_DEFAULT_MODEL = "inclusionai/ling-3.0-flash"
 DEFAULT_MAX_TOKENS = max(64, min(8192, int(_clean_env("RELAY_DEFAULT_MAX_TOKENS", "1200") or "1200")))
 MAX_TOKENS_CAP = max(64, min(8192, int(_clean_env("RELAY_MAX_TOKENS_CAP", "1200") or "1200")))
 MAX_CONCURRENT_REQUESTS = max(1, min(32, int(_clean_env("RELAY_MAX_CONCURRENT_REQUESTS", "4") or "4")))
@@ -146,15 +151,24 @@ def _build_user_content(req: RelayRequest) -> Any:
 
 def _candidate_models(requested_model: str | None) -> list[str]:
     ordered: list[str] = []
-    # The caller may choose a task-specific model (text vs. vision).
-    # In that case, do not silently fall back to the legacy configured
-    # primary model: it may be substantially more expensive.
-    candidates = [requested_model, *PROXYAPI_FALLBACK_MODELS] if requested_model else [PROXYAPI_MODEL, *PROXYAPI_FALLBACK_MODELS]
-    for m in candidates:
-        cleaned = (m or "").strip()
-        if cleaned and cleaned not in ordered:
-            ordered.append(cleaned)
-    return ordered
+    # A task-specific model must not silently fall back to the legacy primary.
+    candidates = (
+        [requested_model, *PROXYAPI_FALLBACK_MODELS]
+        if requested_model
+        else [PROXYAPI_MODEL, *PROXYAPI_FALLBACK_MODELS]
+    )
+    for model in candidates:
+        cleaned = (model or "").strip()
+        if not cleaned or cleaned in ordered:
+            continue
+        if not ALLOW_EXPENSIVE_FALLBACKS and "claude" in cleaned.lower():
+            log.warning("Skipping Claude model in automatic routing; explicit opt-in is required")
+            continue
+        ordered.append(cleaned)
+
+    # Keep the service usable if legacy environment variables contain only
+    # blocked expensive models. Callers with vision requests pass a vision model.
+    return ordered or [SAFE_DEFAULT_MODEL]
 
 
 def _verify_secret(x_relay_secret: str, authorization: str) -> None:
