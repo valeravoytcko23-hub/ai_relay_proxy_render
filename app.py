@@ -85,7 +85,7 @@ def get_ai_client() -> AsyncOpenAI:
     if not PROXYAPI_KEY:
         raise HTTPException(status_code=500, detail="PROXYAPI_KEY is not configured")
     if _ai_client is None:
-        http_client = httpx.AsyncClient(timeout=httpx.Timeout(65.0, connect=5.0), limits=httpx.Limits(max_connections=8, max_keepalive_connections=4))
+        http_client = httpx.AsyncClient(timeout=httpx.Timeout(75.0, connect=15.0), limits=httpx.Limits(max_connections=8, max_keepalive_connections=4))
         _ai_client = AsyncOpenAI(
             api_key=PROXYAPI_KEY,
             base_url=PROXYAPI_BASE_URL,
@@ -283,36 +283,51 @@ async def ask(
     errors: list[str] = []
 
     for target_model in models:
-        try:
-            async with _upstream_slot():
-                answer, usage = await _call_model(client, target_model, req, user_content)
-            log.info(
-                "Relay success model=%s usage=%s",
-                target_model,
-                usage,
-            )
-            return {
-                "ok": True,
-                "model": target_model,
-                "answer": answer,
-                "usage": usage,
-            }
-        except HTTPException:
-            raise
-        except Exception as e:
-            status = getattr(e, "status_code", None)
-            error_type = type(e).__name__
-            err_txt = f"{target_model}: {error_type}"
-            errors.append(err_txt)
-            cause = getattr(e, "__cause__", None) or getattr(e, "__context__", None)
-            cause_type = type(cause).__name__ if cause is not None else "none"
-            log.warning("Relay attempt failed model=%s type=%s cause=%s status=%s", target_model, error_type, cause_type, status)
-            if status in (401, 403):
-                raise HTTPException(status_code=502, detail="AI Relay authentication failed upstream")
-            if error_type in {"APITimeoutError", "TimeoutException", "ReadTimeout", "ConnectTimeout"}:
-                raise HTTPException(status_code=504, detail="AI provider timed out")
-            if error_type in {"APIConnectionError", "ConnectError", "NetworkError"}:
-                raise HTTPException(status_code=503, detail="AI provider connection unavailable")
+        # Retry transient provider/network failures once before moving to the next model.
+        for attempt in range(2):
+            try:
+                async with _upstream_slot():
+                    answer, usage = await _call_model(client, target_model, req, user_content)
+                log.info(
+                    "Relay success model=%s usage=%s",
+                    target_model,
+                    usage,
+                )
+                return {
+                    "ok": True,
+                    "model": target_model,
+                    "answer": answer,
+                    "usage": usage,
+                }
+            except HTTPException as e:
+                if e.status_code in (503, 504) and attempt == 0:
+                    log.warning("Relay capacity/transient error model=%s status=%s; retrying once", target_model, e.status_code)
+                    await asyncio.sleep(1.0)
+                    continue
+                if e.status_code in (401, 403):
+                    raise HTTPException(status_code=502, detail="AI Relay authentication failed upstream")
+                errors.append(f"{target_model}: HTTPException({e.status_code})")
+                break
+            except Exception as e:
+                status = getattr(e, "status_code", None)
+                error_type = type(e).__name__
+                errors.append(f"{target_model}: {error_type}")
+                cause = getattr(e, "__cause__", None) or getattr(e, "__context__", None)
+                cause_type = type(cause).__name__ if cause is not None else "none"
+                log.warning(
+                    "Relay attempt failed model=%s attempt=%s type=%s cause=%s status=%s",
+                    target_model, attempt + 1, error_type, cause_type, status,
+                )
+                if status in (401, 403):
+                    raise HTTPException(status_code=502, detail="AI Relay authentication failed upstream")
+                retryable = status is None or status >= 500 or error_type in {
+                    "APITimeoutError", "TimeoutException", "ReadTimeout", "ConnectTimeout",
+                    "APIConnectionError", "ConnectError", "NetworkError",
+                }
+                if retryable and attempt == 0:
+                    await asyncio.sleep(1.0)
+                    continue
+                break
     raise HTTPException(status_code=502, detail="AI Relay upstream error")
 
 
