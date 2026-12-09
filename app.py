@@ -89,7 +89,11 @@ def get_ai_client() -> AsyncOpenAI:
     if not PROXYAPI_KEY:
         raise HTTPException(status_code=500, detail="PROXYAPI_KEY is not configured")
     if _ai_client is None:
-        http_client = httpx.AsyncClient(timeout=httpx.Timeout(75.0, connect=15.0), limits=httpx.Limits(max_connections=8, max_keepalive_connections=4))
+        # Fail fast on unreachable upstreams; the bot has independent provider fallbacks.
+        http_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(75.0, connect=5.0),
+            limits=httpx.Limits(max_connections=16, max_keepalive_connections=8, keepalive_expiry=30.0),
+        )
         _ai_client = AsyncOpenAI(
             api_key=PROXYAPI_KEY,
             base_url=PROXYAPI_BASE_URL,
@@ -359,12 +363,19 @@ async def ask(
                 )
                 if status in (401, 403):
                     raise HTTPException(status_code=502, detail="AI Relay authentication failed upstream")
+                # A connection-level failure affects every model on this same
+                # upstream host. Do not retry every fallback model against a
+                # broken socket/DNS route; return immediately to the bot's
+                # independent Gemini/Groq fallbacks.
+                if error_type == "APIConnectionError" or cause_type in {"ConnectError", "ConnectTimeout"}:
+                    log.error("Relay upstream connection unavailable; skipping remaining models")
+                    raise HTTPException(status_code=502, detail="AI upstream connection unavailable")
                 retryable = status is None or status >= 500 or error_type in {
-                    "APITimeoutError", "TimeoutException", "ReadTimeout", "ConnectTimeout",
-                    "APIConnectionError", "ConnectError", "NetworkError",
+                    "APITimeoutError", "TimeoutException", "ReadTimeout",
+                    "NetworkError",
                 }
                 if retryable and attempt == 0:
-                    await asyncio.sleep(1.0)
+                    await asyncio.sleep(0.25)
                     continue
                 break
     raise HTTPException(status_code=502, detail="AI Relay upstream error")
