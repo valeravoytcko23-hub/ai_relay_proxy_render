@@ -1,17 +1,38 @@
 # SnapEat AI Relay
 
-Отдельный FastAPI-сервис, который принимает запросы от SnapEat, проверяет `RELAY_SECRET`, вызывает ProxyAPI и возвращает `answer`, `model` и `usage`.
+Отдельный FastAPI-сервис для маршрутизации AI-запросов SnapEat через ProxyAPI.
 
 ## Переменные окружения
 
-- `RELAY_SECRET` — общий секрет, совпадает с настройкой в основном SnapEat.
+- `RELAY_SECRET` — длинный случайный общий секрет; должен совпадать с `RELAY_SECRET` в SnapEat.
 - `PROXYAPI_KEY` — ключ ProxyAPI.
 - `PROXYAPI_BASE_URL` — по умолчанию `https://api.proxyapi.ru/v1`.
-- `PROXYAPI_MODEL` — основная модель, по умолчанию `anthropic/claude-haiku-4-5`.
+- `PROXYAPI_MODEL` — основная модель.
 - `PROXYAPI_FALLBACK_MODELS` — необязательные резервные модели через запятую.
-- `RELAY_DEFAULT_MAX_TOKENS` — лимит по умолчанию, 1200.
-- `RELAY_MAX_TOKENS_CAP` — серверный жёсткий предел, 1200.
+- `RELAY_DEFAULT_MAX_TOKENS` — лимит ответа по умолчанию (900).
+- `RELAY_MAX_TOKENS_CAP` — серверный жёсткий предел (8192 по умолчанию).
+- `RELAY_MAX_CONCURRENT_REQUESTS` — число одновременных upstream-запросов (4 по умолчанию).
+- `RELAY_QUEUE_TIMEOUT_SEC` — максимальное ожидание свободного слота.
+- `RELAY_REQUIRE_SIGNATURE` — после обновления обоих сервисов установить `1`, чтобы требовать HMAC-подпись каждого запроса.
 
-`/health` показывает состояние конфигурации и оба лимита. `POST /v1/ask` требует `X-Relay-Secret` или `Authorization: Bearer ...`.
+## Защита запросов
 
-Развёртывание: `pip install -r requirements.txt`, затем `uvicorn app:app --host 0.0.0.0 --port $PORT`.
+SnapEat передаёт общий секрет и HMAC-SHA256 подпись точного тела запроса с timestamp и уникальным nonce. Relay проверяет подпись, допускает окно времени 5 минут и отклоняет повторно использованные nonce. Для совместимого поэтапного обновления `RELAY_REQUIRE_SIGNATURE` по умолчанию выключен: подпись проверяется, когда она присутствует; после успешного обновления SnapEat включите обязательный режим в Render.
+
+Секреты хранить только в Render Environment. Не добавлять ключи в Git, логи, URL или ответы health-check.
+
+## Health и ограничения
+
+- `GET /health` — минимальная публичная проверка процесса, не вызывает платную модель.
+- `POST /v1/ask` — аутентифицированный AI-запрос.
+- Upstream-запросы ограничены семафором и временем ожидания очереди.
+- Изображения и аудио ограничены по размеру.
+
+На бесплатном Render сервис может засыпать после простоя; health-check не отменяет ограничения бесплатного тарифа и не гарантирует постоянную доступность.
+
+## Запуск
+
+```bash
+pip install -r requirements.txt
+uvicorn app:app --host 0.0.0.0 --port $PORT
+```
