@@ -1,4 +1,5 @@
 import hmac
+import hashlib
 import logging
 import os
 import asyncio
@@ -8,7 +9,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
@@ -47,6 +48,9 @@ def _normalize_base_url(raw_url: str) -> str:
 
 
 RELAY_SECRET = _clean_env("RELAY_SECRET")
+RELAY_REQUIRE_SIGNATURE = _clean_env("RELAY_REQUIRE_SIGNATURE", "0").lower() in ("1", "true", "yes", "on")
+_REPLAYED_NONCES: dict[str, int] = {}
+_REPLAY_LOCK = asyncio.Lock()
 PROXYAPI_KEY = _clean_env("PROXYAPI_KEY") or _clean_env("PROXYAPI_API_KEY")
 PROXYAPI_BASE_URL = _normalize_base_url(
     _clean_env("PROXYAPI_BASE_URL", "https://api.proxyapi.ru/v1")
@@ -180,7 +184,14 @@ def _candidate_models(requested_model: str | None) -> list[str]:
     return ordered or [SAFE_DEFAULT_MODEL]
 
 
-def _verify_secret(x_relay_secret: str, authorization: str) -> None:
+async def _verify_secret(
+    x_relay_secret: str,
+    authorization: str,
+    timestamp: str,
+    nonce: str,
+    signature: str,
+    raw_body: bytes,
+) -> None:
     if not RELAY_SECRET:
         raise HTTPException(status_code=500, detail="RELAY_SECRET is not configured")
 
@@ -189,11 +200,43 @@ def _verify_secret(x_relay_secret: str, authorization: str) -> None:
         parts = authorization.strip().split(None, 1)
         if len(parts) == 2 and parts[0].lower() == "bearer":
             candidate = parts[1].strip()
-
     if not candidate or not hmac.compare_digest(
         candidate.encode("utf-8"), RELAY_SECRET.encode("utf-8")
     ):
         raise HTTPException(status_code=401, detail="Unauthorized")
+
+    # Optional migration switch: deploy the signed client first, then enable
+    # RELAY_REQUIRE_SIGNATURE=1 in Render to reject legacy static-secret calls.
+    if not timestamp or not nonce or not signature:
+        if RELAY_REQUIRE_SIGNATURE:
+            raise HTTPException(status_code=401, detail="Signed request required")
+        return
+    try:
+        request_ts = int(timestamp)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Invalid request timestamp")
+    now = int(time.time())
+    if abs(now - request_ts) > 300:
+        raise HTTPException(status_code=401, detail="Request timestamp expired")
+    if len(nonce) < 16 or len(nonce) > 128:
+        raise HTTPException(status_code=401, detail="Invalid request nonce")
+
+    body_hash = hashlib.sha256(raw_body).hexdigest()
+    signed = f"{timestamp}\\n{nonce}\\n{body_hash}".encode("utf-8")
+    expected = hmac.new(RELAY_SECRET.encode("utf-8"), signed, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, signature):
+        raise HTTPException(status_code=401, detail="Invalid request signature")
+
+    async with _REPLAY_LOCK:
+        # Keep the replay cache bounded and discard expired entries.
+        for old_nonce, expiry in list(_REPLAYED_NONCES.items()):
+            if expiry < now:
+                _REPLAYED_NONCES.pop(old_nonce, None)
+        if nonce in _REPLAYED_NONCES:
+            raise HTTPException(status_code=409, detail="Request already processed")
+        if len(_REPLAYED_NONCES) >= 10000:
+            raise HTTPException(status_code=503, detail="Relay replay guard is busy")
+        _REPLAYED_NONCES[nonce] = now + 300
 
 
 async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_content: Any):
@@ -251,29 +294,25 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
 @app.head("/")
 @app.head("/health")
 async def health():
-    return {
-        "ok": True,
-        "service": "ai-relay",
-        "version": app.version,
-        "model_configured": bool(PROXYAPI_MODEL),
-        "fallback_count": len(PROXYAPI_FALLBACK_MODELS),
-        "default_max_tokens": DEFAULT_MAX_TOKENS,
-        "max_tokens_cap": MAX_TOKENS_CAP,
-        "max_concurrent_requests": MAX_CONCURRENT_REQUESTS,
-        "queue_timeout_sec": QUEUE_TIMEOUT_SEC,
-        "transcription_configured": bool(PROXYAPI_KEY),
-        "key_configured": bool(PROXYAPI_KEY),
-        "secret_configured": bool(RELAY_SECRET),
-    }
+    # Keep public health probes deliberately low-information.
+    return {"ok": True, "service": "ai-relay"}
 
 
 @app.post("/v1/ask")
 async def ask(
     req: RelayRequest,
+    request: Request,
     x_relay_secret: str = Header(default=""),
     authorization: str = Header(default=""),
+    x_relay_timestamp: str = Header(default=""),
+    x_relay_nonce: str = Header(default=""),
+    x_relay_signature: str = Header(default=""),
 ):
-    _verify_secret(x_relay_secret, authorization)
+    raw_body = await request.body()
+    await _verify_secret(
+        x_relay_secret, authorization, x_relay_timestamp,
+        x_relay_nonce, x_relay_signature, raw_body,
+    )
     client = get_ai_client()
     models = _candidate_models(req.model)
     if not models:
@@ -334,11 +373,19 @@ async def ask(
 @app.post("/v1/transcribe")
 async def transcribe(
     req: RelayTranscriptionRequest,
+    request: Request,
     x_relay_secret: str = Header(default=""),
     authorization: str = Header(default=""),
+    x_relay_timestamp: str = Header(default=""),
+    x_relay_nonce: str = Header(default=""),
+    x_relay_signature: str = Header(default=""),
 ):
     """Optional audio-transcription path. Unsupported upstreams fail cleanly so the bot can use its fallback providers."""
-    _verify_secret(x_relay_secret, authorization)
+    raw_body = await request.body()
+    await _verify_secret(
+        x_relay_secret, authorization, x_relay_timestamp,
+        x_relay_nonce, x_relay_signature, raw_body,
+    )
     try:
         raw = base64.b64decode(req.audio_base64, validate=True)
     except Exception:
