@@ -373,11 +373,19 @@ async def ask(
 @app.post("/v1/transcribe")
 async def transcribe(
     req: RelayTranscriptionRequest,
+    request: Request,
     x_relay_secret: str = Header(default=""),
     authorization: str = Header(default=""),
+    x_relay_timestamp: str = Header(default=""),
+    x_relay_nonce: str = Header(default=""),
+    x_relay_signature: str = Header(default=""),
 ):
     """Optional audio-transcription path. Unsupported upstreams fail cleanly so the bot can use its fallback providers."""
-    _verify_secret(x_relay_secret, authorization)
+    raw_body = await request.body()
+    await _verify_secret(
+        x_relay_secret, authorization, x_relay_timestamp,
+        x_relay_nonce, x_relay_signature, raw_body,
+    )
     try:
         raw = base64.b64decode(req.audio_base64, validate=True)
     except Exception:
