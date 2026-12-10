@@ -28,7 +28,7 @@ class RelaySignatureTests(unittest.IsolatedAsyncioTestCase):
         self.timestamp = str(int(app.time.time()))
         self.nonce = "0123456789abcdef0123456789abcdef"
         body_hash = app.hashlib.sha256(self.body).hexdigest()
-        signed = f"{self.timestamp}\\\\n{self.nonce}\\\\n{body_hash}".encode("utf-8")
+        signed = f"{self.timestamp}\\n{self.nonce}\\n{body_hash}".encode("utf-8")
         self.signature = app.hmac.new(self.secret.encode("utf-8"), signed, app.hashlib.sha256).hexdigest()
 
     async def test_snap_eat_signature_is_accepted(self):
