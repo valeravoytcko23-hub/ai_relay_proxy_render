@@ -69,6 +69,9 @@ MAX_TOKENS_CAP = max(64, min(8192, int(_clean_env("RELAY_MAX_TOKENS_CAP", "8192"
 MAX_CONCURRENT_REQUESTS = max(1, min(32, int(_clean_env("RELAY_MAX_CONCURRENT_REQUESTS", "4") or "4")))
 QUEUE_TIMEOUT_SEC = max(1, min(60, int(_clean_env("RELAY_QUEUE_TIMEOUT_SEC", "6") or "20")))
 TRANSCRIBE_MODEL = _clean_env("RELAY_TRANSCRIBE_MODEL", "whisper-1")
+# Keep provider calls shorter than SnapEat's 60-second caller timeout so a
+# timed-out caller does not leave expensive upstream work running in the background.
+UPSTREAM_TIMEOUT_SEC = max(10, min(55, int(_clean_env("RELAY_UPSTREAM_TIMEOUT_SEC", "50") or "50")))
 _request_semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
 
 
@@ -91,7 +94,7 @@ def get_ai_client() -> AsyncOpenAI:
     if _ai_client is None:
         # Fail fast on unreachable upstreams; the bot has independent provider fallbacks.
         http_client = httpx.AsyncClient(
-            timeout=httpx.Timeout(75.0, connect=5.0),
+            timeout=httpx.Timeout(float(UPSTREAM_TIMEOUT_SEC), connect=5.0),
             limits=httpx.Limits(max_connections=16, max_keepalive_connections=8, keepalive_expiry=30.0),
         )
         _ai_client = AsyncOpenAI(
@@ -243,6 +246,15 @@ async def _verify_secret(
         _REPLAYED_NONCES[nonce] = now + 300
 
 
+def _is_retryable_upstream_error(exc: Exception) -> bool:
+    status = getattr(exc, "status_code", None)
+    if status in (408, 409, 425, 429):
+        return True
+    if isinstance(status, int) and status >= 500:
+        return True
+    return type(exc).__name__ in {"APITimeoutError", "TimeoutException", "ReadTimeout", "NetworkError"}
+
+
 async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_content: Any):
     is_claude = "claude" in model.lower()
     use_json = req.json_mode and not req.image_base64 and not is_claude
@@ -370,12 +382,18 @@ async def ask(
                 if error_type == "APIConnectionError" or cause_type in {"ConnectError", "ConnectTimeout"}:
                     log.error("Relay upstream connection unavailable; skipping remaining models")
                     raise HTTPException(status_code=502, detail="AI upstream connection unavailable")
-                retryable = status is None or status >= 500 or error_type in {
-                    "APITimeoutError", "TimeoutException", "ReadTimeout",
-                    "NetworkError",
-                }
+                retryable = _is_retryable_upstream_error(e)
                 if retryable and attempt == 0:
-                    await asyncio.sleep(0.25)
+                    # Respect a short provider backoff for rate limits, while
+                    # keeping the retry bounded by the caller's overall timeout.
+                    retry_after = 0.5
+                    response = getattr(e, "response", None)
+                    headers = getattr(response, "headers", {}) or {}
+                    try:
+                        retry_after = min(2.0, max(0.1, float(headers.get("retry-after", retry_after))))
+                    except (TypeError, ValueError):
+                        pass
+                    await asyncio.sleep(retry_after)
                     continue
                 break
     raise HTTPException(status_code=502, detail="AI Relay upstream error")
