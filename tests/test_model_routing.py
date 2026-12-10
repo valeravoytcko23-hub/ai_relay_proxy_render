@@ -20,6 +20,41 @@ class UpstreamRetryPolicyTests(unittest.TestCase):
         self.assertFalse(app._is_retryable_upstream_error(type("APIConnectionError", (Exception,), {})()))
 
 
+class RelaySignatureTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        app._REPLAYED_NONCES.clear()
+        self.secret = "relay-test-secret"
+        self.body = b'{"prompt":"test","temperature":0.2}'
+        self.timestamp = str(int(app.time.time()))
+        self.nonce = "0123456789abcdef0123456789abcdef"
+        body_hash = app.hashlib.sha256(self.body).hexdigest()
+        signed = f"{self.timestamp}\\\\n{self.nonce}\\\\n{body_hash}".encode("utf-8")
+        self.signature = app.hmac.new(self.secret.encode("utf-8"), signed, app.hashlib.sha256).hexdigest()
+
+    async def test_snap_eat_signature_is_accepted(self):
+        with patch.object(app, "RELAY_SECRET", self.secret), patch.object(app, "RELAY_REQUIRE_SIGNATURE", True):
+            await app._verify_secret(self.secret, "", self.timestamp, self.nonce, self.signature, self.body)
+
+    async def test_bad_signature_is_rejected(self):
+        with patch.object(app, "RELAY_SECRET", self.secret), patch.object(app, "RELAY_REQUIRE_SIGNATURE", True):
+            with self.assertRaises(app.HTTPException) as ctx:
+                await app._verify_secret(self.secret, "", self.timestamp, self.nonce, "0" * 64, self.body)
+            self.assertEqual(ctx.exception.status_code, 401)
+
+    async def test_replayed_nonce_is_rejected(self):
+        with patch.object(app, "RELAY_SECRET", self.secret), patch.object(app, "RELAY_REQUIRE_SIGNATURE", True):
+            await app._verify_secret(self.secret, "", self.timestamp, self.nonce, self.signature, self.body)
+            with self.assertRaises(app.HTTPException) as ctx:
+                await app._verify_secret(self.secret, "", self.timestamp, self.nonce, self.signature, self.body)
+            self.assertEqual(ctx.exception.status_code, 409)
+
+    async def test_missing_signature_is_rejected_when_required(self):
+        with patch.object(app, "RELAY_SECRET", self.secret), patch.object(app, "RELAY_REQUIRE_SIGNATURE", True):
+            with self.assertRaises(app.HTTPException) as ctx:
+                await app._verify_secret(self.secret, "", "", "", "", self.body)
+            self.assertEqual(ctx.exception.status_code, 401)
+
+
 class CandidateModelRoutingTests(unittest.TestCase):
     def test_requested_task_model_does_not_fall_back_to_claude_by_default(self):
         with patch.object(app, "ALLOW_EXPENSIVE_FALLBACKS", False), patch.object(
