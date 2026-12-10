@@ -27,5 +27,7 @@ services:
         value: "4"
       - key: RELAY_QUEUE_TIMEOUT_SEC
         value: "6"
+      - key: RELAY_UPSTREAM_TIMEOUT_SEC
+        value: "50"
       - key: RELAY_TRANSCRIBE_MODEL
         value: "whisper-1"
