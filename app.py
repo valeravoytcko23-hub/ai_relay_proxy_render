@@ -48,7 +48,7 @@ def _normalize_base_url(raw_url: str) -> str:
 
 
 RELAY_SECRET = _clean_env("RELAY_SECRET")
-RELAY_REQUIRE_SIGNATURE = _clean_env("RELAY_REQUIRE_SIGNATURE", "0").lower() in ("1", "true", "yes", "on")
+RELAY_REQUIRE_SIGNATURE = _clean_env("RELAY_REQUIRE_SIGNATURE", "1").lower() in ("1", "true", "yes", "on")
 _REPLAYED_NONCES: dict[str, int] = {}
 _REPLAY_LOCK = asyncio.Lock()
 PROXYAPI_KEY = _clean_env("PROXYAPI_KEY") or _clean_env("PROXYAPI_API_KEY")
@@ -212,8 +212,8 @@ async def _verify_secret(
     ):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
-    # Optional migration switch: deploy the signed client first, then enable
-    # RELAY_REQUIRE_SIGNATURE=1 in Render to reject legacy static-secret calls.
+    # Signed requests are the production default. Set RELAY_REQUIRE_SIGNATURE=0 only
+    # for a short, explicitly approved migration window; unsigned calls are rejected by default.
     if not timestamp or not nonce or not signature:
         if RELAY_REQUIRE_SIGNATURE:
             raise HTTPException(status_code=401, detail="Signed request required")
