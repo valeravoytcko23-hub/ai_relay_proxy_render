@@ -47,7 +47,10 @@ class RelayJsonModeTests(unittest.IsolatedAsyncioTestCase):
         await app._call_model(client, "qwen/qwen3.5-flash-02-23", req, "test")
         self.assertEqual(
             client.completions.calls[0].get("extra_body"),
-            {"chat_template_kwargs": {"enable_thinking": False}},
+            {
+                "top_k": 20,
+                "chat_template_kwargs": {"enable_thinking": False},
+            },
         )
 
     async def test_empty_model_content_is_classified(self):
