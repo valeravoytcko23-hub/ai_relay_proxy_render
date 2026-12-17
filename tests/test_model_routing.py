@@ -60,13 +60,13 @@ class CandidateModelRoutingTests(unittest.TestCase):
         with patch.object(app, "ALLOW_EXPENSIVE_FALLBACKS", False), patch.object(
             app,
             "PROXYAPI_FALLBACK_MODELS",
-            ["anthropic/claude-haiku-5-5", "inclusionai/ling-3.0-flash-vl"],
+            ["anthropic/claude-haiku-5-5", "qwen/qwen3.5-flash-02-23-vl"],
         ):
             self.assertEqual(
-                app._candidate_models("inclusionai/ling-3.0-flash"),
+                app._candidate_models("qwen/qwen3.5-flash-02-23"),
                 [
-                    "inclusionai/ling-3.0-flash",
-                    "inclusionai/ling-3.0-flash-vl",
+                    "qwen/qwen3.5-flash-02-23",
+                    "qwen/qwen3.5-flash-02-23-vl",
                 ],
             )
 
@@ -83,8 +83,8 @@ class CandidateModelRoutingTests(unittest.TestCase):
             app, "PROXYAPI_FALLBACK_MODELS", ["anthropic/claude-haiku-5-5"]
         ):
             self.assertEqual(
-                app._candidate_models("inclusionai/ling-3.0-flash"),
-                ["inclusionai/ling-3.0-flash", "anthropic/claude-haiku-5-5"],
+                app._candidate_models("qwen/qwen3.5-flash-02-23"),
+                ["qwen/qwen3.5-flash-02-23", "anthropic/claude-haiku-5-5"],
             )
 
 
