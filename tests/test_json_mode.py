@@ -69,12 +69,12 @@ class RelayJsonModeTests(unittest.IsolatedAsyncioTestCase):
     async def test_truncated_output_retries_once_with_larger_budget_and_aggregates_usage(self):
         client = SequenceClient([
             {
-                "content": "{\\"items\\":[",
+                "content": "{\"items\":[",
                 "finish_reason": "length",
                 "usage": {"prompt_tokens": 100, "completion_tokens": 500, "total_tokens": 600},
             },
             {
-                "content": "{\\"items\\":[]}",
+                "content": "{\"items\":[]}",
                 "finish_reason": "stop",
                 "usage": {"prompt_tokens": 110, "completion_tokens": 80, "total_tokens": 190},
             },
@@ -87,7 +87,7 @@ class RelayJsonModeTests(unittest.IsolatedAsyncioTestCase):
         answer, usage = await app._call_model(
             client, "qwen/qwen3.5-flash-02-23", req, "Распознай еду"
         )
-        self.assertEqual(answer, "{\\"items\\":[]}")
+        self.assertEqual(answer, "{\"items\":[]}")
         self.assertEqual([call["max_tokens"] for call in client.completions.calls], [500, 900])
         self.assertEqual(
             usage,
@@ -102,7 +102,7 @@ class RelayJsonModeTests(unittest.IsolatedAsyncioTestCase):
                 "usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120},
             },
             {
-                "content": "{\\"items\\":[]}",
+                "content": "{\"items\":[]}",
                 "finish_reason": "stop",
                 "usage": {"prompt_tokens": 110, "completion_tokens": 30, "total_tokens": 140},
             },
@@ -111,7 +111,7 @@ class RelayJsonModeTests(unittest.IsolatedAsyncioTestCase):
         answer, usage = await app._call_model(
             client, "qwen/qwen3.5-flash-02-23", req, "Распознай еду"
         )
-        self.assertEqual(answer, "{\\"items\\":[]}")
+        self.assertEqual(answer, "{\"items\":[]}")
         self.assertEqual(
             usage,
             {"prompt_tokens": 210, "completion_tokens": 50, "total_tokens": 260},
