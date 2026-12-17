@@ -67,6 +67,9 @@ PROXYAPI_BASE_URL = _normalize_base_url(
     _clean_env("PROXYAPI_BASE_URL", "https://api.proxyapi.ru/v1")
 )
 PROXYAPI_MODEL = _clean_env("PROXYAPI_MODEL", "qwen/qwen3.5-flash-02-23")
+PROXYAPI_ALLOWED_MODELS = {
+    item.strip() for item in _clean_env("PROXYAPI_ALLOWED_MODELS", "qwen/qwen3.5-flash-02-23").split(",") if item.strip()
+}
 PROXYAPI_FALLBACK_MODELS = [
     m.strip() for m in _clean_env("PROXYAPI_FALLBACK_MODELS", "").split(",") if m.strip()
 ]
@@ -256,6 +259,9 @@ def _candidate_models(requested_model: str | None) -> list[str]:
     for model in candidates:
         cleaned = (model or "").strip()
         if not cleaned or cleaned in ordered:
+            continue
+        if cleaned not in PROXYAPI_ALLOWED_MODELS:
+            log.warning("Skipping model outside PROXYAPI_ALLOWED_MODELS: %s", cleaned)
             continue
         if not ALLOW_EXPENSIVE_FALLBACKS and "claude" in cleaned.lower():
             log.warning("Skipping Claude model in automatic routing; explicit opt-in is required")
