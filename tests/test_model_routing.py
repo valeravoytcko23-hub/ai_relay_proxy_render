@@ -66,6 +66,11 @@ class RelaySignatureTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CandidateModelRoutingTests(unittest.TestCase):
+    def test_low_cost_json_fallback_is_allowed_and_included(self):
+        self.assertIn(app.SAFE_JSON_FALLBACK_MODEL, app.PROXYAPI_ALLOWED_MODELS)
+        self.assertIn(app.SAFE_JSON_FALLBACK_MODEL, app.PROXYAPI_FALLBACK_MODELS)
+
+
     def test_requested_task_model_does_not_fall_back_to_claude_by_default(self):
         with patch.object(app, "ALLOW_EXPENSIVE_FALLBACKS", False), patch.object(
             app,
