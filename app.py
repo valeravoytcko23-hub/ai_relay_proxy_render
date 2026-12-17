@@ -407,14 +407,38 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
         else:
             raise
 
+    usage_objects = [getattr(resp, "usage", None)]
     choice = (resp.choices or [None])[0]
     if choice is None:
         raise RuntimeError("Empty choices from model")
     finish_reason = getattr(choice, "finish_reason", None)
+    if finish_reason == "length" and effective_max_tokens < MAX_TOKENS_CAP:
+        # A truncated JSON answer is more expensive to recover through a second
+        # provider. Retry the same model once with a bounded larger output budget.
+        retry_max_tokens = min(
+            MAX_TOKENS_CAP,
+            max(DEFAULT_MAX_TOKENS, effective_max_tokens + 256),
+        )
+        if retry_max_tokens > effective_max_tokens:
+            log.warning(
+                "Relay model output truncated model=%s max_tokens=%s; retrying once with max_tokens=%s",
+                model, effective_max_tokens, retry_max_tokens,
+            )
+            retry_kwargs = dict(kwargs)
+            retry_kwargs["max_tokens"] = retry_max_tokens
+            retry_resp = await client.chat.completions.create(**retry_kwargs)
+            usage_objects.append(getattr(retry_resp, "usage", None))
+            resp = retry_resp
+            effective_max_tokens = retry_max_tokens
+            kwargs = retry_kwargs
+            choice = (resp.choices or [None])[0]
+            if choice is None:
+                raise RuntimeError("Empty choices from model after truncation retry")
+            finish_reason = getattr(choice, "finish_reason", None)
     if finish_reason == "length":
         usage_obj = getattr(resp, "usage", None)
         log.warning(
-            "Relay model output truncated model=%s max_tokens=%s completion_tokens=%s",
+            "Relay model output still truncated model=%s max_tokens=%s completion_tokens=%s",
             model,
             effective_max_tokens,
             getattr(usage_obj, "completion_tokens", None),
@@ -450,6 +474,7 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
                 {"role": "user", "content": user_content},
             ]
             retry_resp = await client.chat.completions.create(**retry_kwargs)
+            usage_objects.append(getattr(retry_resp, "usage", None))
             retry_choice = (retry_resp.choices or [None])[0]
             retry_msg = getattr(retry_choice, "message", None) if retry_choice else None
             retry_answer = _extract_message_text(getattr(retry_msg, "content", None))
@@ -479,16 +504,19 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
                 )
                 raise HTTPException(status_code=502, detail="Model returned invalid JSON after repair retry")
             answer = retry_answer
-            usage_obj = retry_usage
+            resp = retry_resp
 
-    usage_obj = getattr(resp, "usage", None)
-    usage = None
-    if usage_obj is not None:
-        usage = {
-            "prompt_tokens": getattr(usage_obj, "prompt_tokens", None),
-            "completion_tokens": getattr(usage_obj, "completion_tokens", None),
-            "total_tokens": getattr(usage_obj, "total_tokens", None),
-        }
+    usage_totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    usage_seen = False
+    for usage_obj in usage_objects:
+        if usage_obj is None:
+            continue
+        for key in usage_totals:
+            value = getattr(usage_obj, key, None)
+            if value is not None:
+                usage_totals[key] += int(value)
+                usage_seen = True
+    usage = usage_totals if usage_seen else None
     return answer, usage
 
 
