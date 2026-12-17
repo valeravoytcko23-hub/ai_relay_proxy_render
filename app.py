@@ -378,7 +378,8 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
         # Qwen3.5 on OpenAI-compatible vLLM/SGLang gateways expects the
         # switch inside chat_template_kwargs (not as a top-level field).
         kwargs["extra_body"] = {
-            "chat_template_kwargs": {"enable_thinking": False}
+            "top_k": 20,
+            "chat_template_kwargs": {"enable_thinking": False},
         }
 
     if use_json:
@@ -431,7 +432,7 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
                 {
                     "role": "system",
                     "content": str(req.system_prompt)
-                    + "\\n\\nCRITICAL OUTPUT RULE: Return exactly one valid JSON object. "
+                    + "\n\nCRITICAL OUTPUT RULE: Return exactly one valid JSON object. "
                     + "No markdown, no code fences, no explanation, no reasoning text. "
                     + "Use double quotes and valid JSON numbers.",
                 },
@@ -441,16 +442,33 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
             retry_choice = (retry_resp.choices or [None])[0]
             retry_msg = getattr(retry_choice, "message", None) if retry_choice else None
             retry_answer = _extract_message_text(getattr(retry_msg, "content", None))
-            if not retry_answer or getattr(retry_choice, "finish_reason", None) == "length":
-                log.warning("Relay JSON repair retry returned empty/truncated output model=%s", model)
+            retry_finish_reason = getattr(retry_choice, "finish_reason", None) if retry_choice else None
+            retry_usage = getattr(retry_resp, "usage", None)
+            if not retry_answer or retry_finish_reason == "length":
+                log.warning(
+                    "Relay JSON repair retry unusable model=%s finish_reason=%s max_tokens=%s "
+                    "completion_tokens=%s has_reasoning_channel=%s",
+                    model,
+                    retry_finish_reason,
+                    effective_max_tokens,
+                    getattr(retry_usage, "completion_tokens", None),
+                    bool(getattr(retry_msg, "reasoning_content", None) or getattr(retry_msg, "reasoning", None)),
+                )
                 raise HTTPException(status_code=502, detail="Model returned invalid JSON after repair retry")
             try:
                 _parse_json_object(retry_answer)
             except ValueError:
-                log.warning("Relay JSON repair retry failed model=%s", model)
+                log.warning(
+                    "Relay JSON repair retry invalid JSON model=%s finish_reason=%s "
+                    "completion_tokens=%s has_reasoning_channel=%s",
+                    model,
+                    retry_finish_reason,
+                    getattr(retry_usage, "completion_tokens", None),
+                    bool(getattr(retry_msg, "reasoning_content", None) or getattr(retry_msg, "reasoning", None)),
+                )
                 raise HTTPException(status_code=502, detail="Model returned invalid JSON after repair retry")
             answer = retry_answer
-            usage_obj = getattr(retry_resp, "usage", None)
+            usage_obj = retry_usage
 
     usage_obj = getattr(resp, "usage", None)
     usage = None
