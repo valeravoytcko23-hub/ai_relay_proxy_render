@@ -6,8 +6,10 @@ import app
 
 class UpstreamRetryPolicyTests(unittest.TestCase):
     def test_json_parser_accepts_fenced_and_prefixed_object(self):
-        self.assertEqual(app._parse_json_object("```json\\n{\\\"items\\\": []}\\n```") , {"items": []})
-        self.assertEqual(app._parse_json_object("Here is the result: {\\\"items\\\": []}"), {"items": []})
+        self.assertEqual(app._parse_json_object("""```json
+{"items": []}
+```"""), {"items": []})
+        self.assertEqual(app._parse_json_object('Here is the result: {"items": []}'), {"items": []})
 
     def test_json_parser_rejects_non_json_answer(self):
         with self.assertRaises(ValueError):
