@@ -18,7 +18,6 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("ai-relay")
 
 _ai_client: AsyncOpenAI | None = None
-_probe_task: asyncio.Task | None = None
 
 
 @asynccontextmanager
@@ -26,14 +25,11 @@ async def lifespan(_app: FastAPI):
     global _ai_client, _probe_task
     # A non-billable GET /models probe verifies the configured ProxyAPI route,
     # key, and model visibility without sending a paid generation request.
-    _probe_task = asyncio.create_task(_probe_proxyapi())
+    log.info("ProxyAPI startup probe begin")
+    await _probe_proxyapi()
     try:
         yield
     finally:
-        if _probe_task is not None:
-            _probe_task.cancel()
-            await asyncio.gather(_probe_task, return_exceptions=True)
-            _probe_task = None
         if _ai_client is not None:
             await _ai_client.close()
             _ai_client = None
