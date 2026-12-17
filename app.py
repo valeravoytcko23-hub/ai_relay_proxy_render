@@ -68,12 +68,18 @@ PROXYAPI_BASE_URL = _normalize_base_url(
     _clean_env("PROXYAPI_BASE_URL", "https://api.proxyapi.ru/v1")
 )
 PROXYAPI_MODEL = _clean_env("PROXYAPI_MODEL", "qwen/qwen3.5-flash-02-23")
+# A low-cost JSON-capable ProxyAPI backup keeps food logging available if
+# Qwen returns malformed content. Current catalog price: 10.11 RUB/M input,
+# 27.37 RUB/M output. It is intentionally the only automatic backup added.
+SAFE_JSON_FALLBACK_MODEL = "mistralai/mistral-small-3.2-24b-instruct"
 PROXYAPI_ALLOWED_MODELS = {
     item.strip() for item in _clean_env("PROXYAPI_ALLOWED_MODELS", "qwen/qwen3.5-flash-02-23").split(",") if item.strip()
 }
-PROXYAPI_FALLBACK_MODELS = [
-    m.strip() for m in _clean_env("PROXYAPI_FALLBACK_MODELS", "").split(",") if m.strip()
-]
+PROXYAPI_ALLOWED_MODELS.add(SAFE_JSON_FALLBACK_MODEL)
+PROXYAPI_FALLBACK_MODELS = list(dict.fromkeys([
+    *[m.strip() for m in _clean_env("PROXYAPI_FALLBACK_MODELS", "").split(",") if m.strip()],
+    SAFE_JSON_FALLBACK_MODEL,
+]))
 # Claude can be enabled deliberately, but is excluded from automatic routing by default.
 ALLOW_EXPENSIVE_FALLBACKS = _clean_env("PROXYAPI_ALLOW_EXPENSIVE_FALLBACKS", "0").lower() in (
     "1", "true", "yes", "on"
