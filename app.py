@@ -79,13 +79,13 @@ ALLOW_EXPENSIVE_FALLBACKS = _clean_env("PROXYAPI_ALLOW_EXPENSIVE_FALLBACKS", "0"
 )
 SAFE_DEFAULT_MODEL = "qwen/qwen3.5-flash-02-23"
 DEFAULT_MAX_TOKENS = max(64, min(8192, int(_clean_env("RELAY_DEFAULT_MAX_TOKENS", "900") or "900")))
-MAX_TOKENS_CAP = max(64, min(8192, int(_clean_env("RELAY_MAX_TOKENS_CAP", "8192") or "8192")))
+MAX_TOKENS_CAP = max(64, min(8192, int(_clean_env("RELAY_MAX_TOKENS_CAP", "1800") or "1800")))
 MAX_CONCURRENT_REQUESTS = max(1, min(32, int(_clean_env("RELAY_MAX_CONCURRENT_REQUESTS", "4") or "4")))
 QUEUE_TIMEOUT_SEC = max(1, min(60, int(_clean_env("RELAY_QUEUE_TIMEOUT_SEC", "6") or "20")))
 TRANSCRIBE_MODEL = _clean_env("RELAY_TRANSCRIBE_MODEL", "whisper-1")
 # Keep provider calls shorter than SnapEat's 60-second caller timeout so a
 # timed-out caller does not leave expensive upstream work running in the background.
-UPSTREAM_TIMEOUT_SEC = max(10, min(55, int(_clean_env("RELAY_UPSTREAM_TIMEOUT_SEC", "50") or "50")))
+UPSTREAM_TIMEOUT_SEC = max(10, min(55, int(_clean_env("RELAY_UPSTREAM_TIMEOUT_SEC", "12") or "12")))
 _request_semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
 
 
