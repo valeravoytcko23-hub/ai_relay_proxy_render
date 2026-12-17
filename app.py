@@ -7,6 +7,7 @@ import base64
 import time
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -17,15 +18,25 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("ai-relay")
 
 _ai_client: AsyncOpenAI | None = None
+_probe_task: asyncio.Task | None = None
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    yield
-    global _ai_client
-    if _ai_client is not None:
-        await _ai_client.close()
-        _ai_client = None
+    global _ai_client, _probe_task
+    # A non-billable GET /models probe verifies the configured ProxyAPI route,
+    # key, and model visibility without sending a paid generation request.
+    _probe_task = asyncio.create_task(_probe_proxyapi())
+    try:
+        yield
+    finally:
+        if _probe_task is not None:
+            _probe_task.cancel()
+            await asyncio.gather(_probe_task, return_exceptions=True)
+            _probe_task = None
+        if _ai_client is not None:
+            await _ai_client.close()
+            _ai_client = None
 
 
 app = FastAPI(title="AI Relay Service", version="1.7.0", lifespan=lifespan)
@@ -73,6 +84,71 @@ TRANSCRIBE_MODEL = _clean_env("RELAY_TRANSCRIBE_MODEL", "whisper-1")
 # timed-out caller does not leave expensive upstream work running in the background.
 UPSTREAM_TIMEOUT_SEC = max(10, min(55, int(_clean_env("RELAY_UPSTREAM_TIMEOUT_SEC", "50") or "50")))
 _request_semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
+
+
+async def _probe_proxyapi() -> None:
+    """Check ProxyAPI connectivity and key/model access without generating tokens."""
+    if not PROXYAPI_KEY:
+        log.error("ProxyAPI startup probe skipped: PROXYAPI_KEY is not configured")
+        return
+    endpoint = f"{PROXYAPI_BASE_URL.rstrip('/')}/models"
+    started = time.monotonic()
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(8.0, connect=4.0),
+            follow_redirects=False,
+        ) as client:
+            response = await client.get(
+                endpoint,
+                headers={"Authorization": f"Bearer {PROXYAPI_KEY}"},
+            )
+        latency_ms = int((time.monotonic() - started) * 1000)
+        if response.status_code != 200:
+            log.error(
+                "ProxyAPI startup probe failed host=%s status=%s latency_ms=%s",
+                urlsplit(endpoint).hostname or "unknown",
+                response.status_code,
+                latency_ms,
+            )
+            return
+        payload = response.json()
+        available_ids = {
+            str(item.get("id") or "")
+            for item in (payload.get("data") or [])
+            if isinstance(item, dict)
+        }
+        configured_models = [PROXYAPI_MODEL, *PROXYAPI_FALLBACK_MODELS]
+        configured_available = all(model in available_ids for model in configured_models)
+        log.info(
+            "ProxyAPI startup probe OK host=%s status=200 latency_ms=%s models=%s configured_models_available=%s",
+            urlsplit(endpoint).hostname or "unknown",
+            latency_ms,
+            len(available_ids),
+            configured_available,
+        )
+    except Exception as exc:
+        cause = getattr(exc, "__cause__", None) or getattr(exc, "__context__", None)
+        log.error(
+            "ProxyAPI startup probe network failure host=%s type=%s cause=%s",
+            urlsplit(endpoint).hostname or "unknown",
+            type(exc).__name__,
+            type(cause).__name__ if cause is not None else "none",
+        )
+
+
+def _is_connection_error(exc: Exception) -> bool:
+    current: BaseException | None = exc
+    for _ in range(4):
+        if current is None:
+            break
+        if type(current).__name__ in {"APIConnectionError", "ConnectError", "ConnectTimeout", "NetworkError"}:
+            return True
+        current = getattr(current, "__cause__", None) or getattr(current, "__context__", None)
+    return False
+
+
+def _should_retry_connection_error(exc: Exception, attempt: int) -> bool:
+    return attempt == 0 and _is_connection_error(exc)
 
 
 @asynccontextmanager
@@ -375,12 +451,16 @@ async def ask(
                 )
                 if status in (401, 403):
                     raise HTTPException(status_code=502, detail="AI Relay authentication failed upstream")
-                # A connection-level failure affects every model on this same
-                # upstream host. Do not retry every fallback model against a
-                # broken socket/DNS route; return immediately to the bot's
-                # independent Gemini/Groq fallbacks.
-                if error_type == "APIConnectionError" or cause_type in {"ConnectError", "ConnectTimeout"}:
-                    log.error("Relay upstream connection unavailable; skipping remaining models")
+                # A single short retry covers transient TCP/DNS/TLS blips. If the
+                # upstream host is still unreachable, do not waste time trying
+                # every model on the same host; let SnapEat use its independent
+                # Gemini/Groq fallbacks.
+                if _is_connection_error(e):
+                    if _should_retry_connection_error(e, attempt):
+                        log.warning("Relay upstream connection failed; retrying once after short backoff")
+                        await asyncio.sleep(0.5)
+                        continue
+                    log.error("Relay upstream connection unavailable after retry; skipping remaining models")
                     raise HTTPException(status_code=502, detail="AI upstream connection unavailable")
                 retryable = _is_retryable_upstream_error(e)
                 if retryable and attempt == 0:

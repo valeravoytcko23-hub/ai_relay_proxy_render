@@ -88,5 +88,19 @@ class CandidateModelRoutingTests(unittest.TestCase):
             )
 
 
+
+    def test_connection_error_detection_walks_exception_cause_chain(self):
+        connect_error = type("ConnectError", (Exception,), {})("connection refused")
+        api_error = type("APIConnectionError", (Exception,), {})("upstream unavailable")
+        api_error.__cause__ = connect_error
+        self.assertTrue(app._is_connection_error(api_error))
+        self.assertFalse(app._is_connection_error(ValueError("invalid model")))
+
+    def test_connection_error_gets_one_retry_only(self):
+        exc = type("APIConnectionError", (Exception,), {})("upstream unavailable")
+        self.assertTrue(app._should_retry_connection_error(exc, 0))
+        self.assertFalse(app._should_retry_connection_error(exc, 1))
+
+
 if __name__ == "__main__":
     unittest.main()
