@@ -8,12 +8,13 @@
 - `PROXYAPI_KEY` — ключ ProxyAPI.
 - `PROXYAPI_BASE_URL` — по умолчанию `https://api.proxyapi.ru/v1`.
 - `PROXYAPI_MODEL` — основная модель; экономичный default для SnapEat: `qwen/qwen3.5-flash-02-23`.
+- `PROXYAPI_ALLOWED_MODELS` — разрешённый список моделей; по умолчанию только Qwen3.5 Flash.
 - Для фото и текста используется одна vision-capable модель, чтобы не расходовать бюджет на дорогие отдельные маршруты.
 - `RELAY_MAX_TOKENS_CAP` — жёсткий предел длины ответа; для SnapEat рекомендуется 1800.
 - `RELAY_UPSTREAM_TIMEOUT_SEC` — ограничение ожидания upstream; для SnapEat рекомендуется 12 секунд.
 - `PROXYAPI_FALLBACK_MODELS` — необязательные резервные модели через запятую.
 - `RELAY_DEFAULT_MAX_TOKENS` — лимит ответа по умолчанию (900).
-- `RELAY_MAX_TOKENS_CAP` — серверный жёсткий предел (8192 по умолчанию).
+- `RELAY_MAX_TOKENS_CAP` — серверный жёсткий предел (1800 по умолчанию).
 - `RELAY_MAX_CONCURRENT_REQUESTS` — число одновременных upstream-запросов (4 по умолчанию).
 - `RELAY_QUEUE_TIMEOUT_SEC` — максимальное ожидание свободного слота.
 - `RELAY_REQUIRE_SIGNATURE` — после обновления обоих сервисов установить `1`, чтобы требовать HMAC-подпись каждого запроса.
