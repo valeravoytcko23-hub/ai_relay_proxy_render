@@ -16,18 +16,18 @@ services:
       - key: PROXYAPI_BASE_URL
         value: "https://api.proxyapi.ru/v1"
       - key: PROXYAPI_MODEL
-        value: "inclusionai/ling-3.0-flash"
+        value: "qwen/qwen3.5-flash-02-23"
       - key: PROXYAPI_FALLBACK_MODELS
         value: ""
       - key: RELAY_DEFAULT_MAX_TOKENS
         value: "900"
       - key: RELAY_MAX_TOKENS_CAP
-        value: "8192"
+        value: "1800"
       - key: RELAY_MAX_CONCURRENT_REQUESTS
         value: "4"
       - key: RELAY_QUEUE_TIMEOUT_SEC
         value: "6"
       - key: RELAY_UPSTREAM_TIMEOUT_SEC
-        value: "50"
+        value: "12"
       - key: RELAY_TRANSCRIBE_MODEL
         value: "whisper-1"
