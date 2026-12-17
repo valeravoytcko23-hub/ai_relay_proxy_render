@@ -18,18 +18,21 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("ai-relay")
 
 _ai_client: AsyncOpenAI | None = None
+_probe_task: asyncio.Task | None = None
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global _ai_client, _probe_task
-    # A non-billable GET /models probe verifies the configured ProxyAPI route,
-    # key, and model visibility without sending a paid generation request.
-    log.info("ProxyAPI startup probe begin")
-    await _probe_proxyapi()
+    # Never hold ASGI startup/readiness on an external provider health probe.
+    _probe_task = asyncio.create_task(_probe_proxyapi(), name="proxyapi-startup-probe")
     try:
         yield
     finally:
+        if _probe_task is not None:
+            _probe_task.cancel()
+            await asyncio.gather(_probe_task, return_exceptions=True)
+            _probe_task = None
         if _ai_client is not None:
             await _ai_client.close()
             _ai_client = None
@@ -62,7 +65,7 @@ PROXYAPI_KEY = _clean_env("PROXYAPI_KEY") or _clean_env("PROXYAPI_API_KEY")
 PROXYAPI_BASE_URL = _normalize_base_url(
     _clean_env("PROXYAPI_BASE_URL", "https://api.proxyapi.ru/v1")
 )
-PROXYAPI_MODEL = _clean_env("PROXYAPI_MODEL", "inclusionai/ling-3.0-flash")
+PROXYAPI_MODEL = _clean_env("PROXYAPI_MODEL", "qwen/qwen3.5-flash-02-23")
 PROXYAPI_FALLBACK_MODELS = [
     m.strip() for m in _clean_env("PROXYAPI_FALLBACK_MODELS", "").split(",") if m.strip()
 ]
@@ -70,7 +73,7 @@ PROXYAPI_FALLBACK_MODELS = [
 ALLOW_EXPENSIVE_FALLBACKS = _clean_env("PROXYAPI_ALLOW_EXPENSIVE_FALLBACKS", "0").lower() in (
     "1", "true", "yes", "on"
 )
-SAFE_DEFAULT_MODEL = "inclusionai/ling-3.0-flash"
+SAFE_DEFAULT_MODEL = "qwen/qwen3.5-flash-02-23"
 DEFAULT_MAX_TOKENS = max(64, min(8192, int(_clean_env("RELAY_DEFAULT_MAX_TOKENS", "900") or "900")))
 MAX_TOKENS_CAP = max(64, min(8192, int(_clean_env("RELAY_MAX_TOKENS_CAP", "8192") or "8192")))
 MAX_CONCURRENT_REQUESTS = max(1, min(32, int(_clean_env("RELAY_MAX_CONCURRENT_REQUESTS", "4") or "4")))
@@ -329,7 +332,7 @@ def _is_retryable_upstream_error(exc: Exception) -> bool:
 
 async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_content: Any):
     is_claude = "claude" in model.lower()
-    use_json = req.json_mode and not req.image_base64 and not is_claude
+    use_json = req.json_mode and not is_claude
     requested_max_tokens = req.max_tokens if req.max_tokens is not None else DEFAULT_MAX_TOKENS
     # Server-side hard cap: a client cannot accidentally request an unbounded response.
     effective_max_tokens = max(64, min(int(requested_max_tokens), MAX_TOKENS_CAP))
@@ -365,6 +368,13 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
     answer = _extract_message_text(getattr(msg, "content", None))
     if not answer:
         raise RuntimeError("Empty response from model")
+    if req.json_mode:
+        try:
+            parsed_json = json.loads(answer)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=502, detail="Model returned invalid JSON")
+        if not isinstance(parsed_json, dict):
+            raise HTTPException(status_code=502, detail="Model returned non-object JSON")
 
     usage_obj = getattr(resp, "usage", None)
     usage = None
