@@ -375,7 +375,11 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
     # that reasoning can consume the output budget and leave message.content empty.
     # SnapEat needs a short structured answer, not chain-of-thought, so disable it.
     if model.lower().startswith("qwen/qwen3.5"):
-        kwargs["extra_body"] = {"enable_thinking": False}
+        # Qwen3.5 on OpenAI-compatible vLLM/SGLang gateways expects the
+        # switch inside chat_template_kwargs (not as a top-level field).
+        kwargs["extra_body"] = {
+            "chat_template_kwargs": {"enable_thinking": False}
+        }
 
     if use_json:
         kwargs["response_format"] = {"type": "json_object"}
@@ -394,11 +398,25 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
     choice = (resp.choices or [None])[0]
     if choice is None:
         raise RuntimeError("Empty choices from model")
-    if getattr(choice, "finish_reason", None) == "length":
+    finish_reason = getattr(choice, "finish_reason", None)
+    if finish_reason == "length":
+        usage_obj = getattr(resp, "usage", None)
+        log.warning(
+            "Relay model output truncated model=%s max_tokens=%s completion_tokens=%s",
+            model,
+            effective_max_tokens,
+            getattr(usage_obj, "completion_tokens", None),
+        )
         raise RuntimeError("Model response truncated at max_tokens")
     msg = getattr(choice, "message", None)
     answer = _extract_message_text(getattr(msg, "content", None))
     if not answer:
+        log.warning(
+            "Relay model returned empty content model=%s finish_reason=%s completion_tokens=%s",
+            model,
+            finish_reason,
+            getattr(getattr(resp, "usage", None), "completion_tokens", None),
+        )
         raise RuntimeError("Empty response from model")
     if req.json_mode:
         try:
