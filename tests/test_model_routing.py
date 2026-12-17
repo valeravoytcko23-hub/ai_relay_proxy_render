@@ -60,13 +60,15 @@ class CandidateModelRoutingTests(unittest.TestCase):
         with patch.object(app, "ALLOW_EXPENSIVE_FALLBACKS", False), patch.object(
             app,
             "PROXYAPI_FALLBACK_MODELS",
-            ["anthropic/claude-haiku-5-5", "qwen/qwen3.5-flash-02-23-vl"],
+            ["anthropic/claude-haiku-5-5", "qwen/qwen3.5-35b-a3b"],
+        ), patch.object(
+            app, "PROXYAPI_ALLOWED_MODELS", {"qwen/qwen3.5-flash-02-23", "qwen/qwen3.5-35b-a3b"}
         ):
             self.assertEqual(
                 app._candidate_models("qwen/qwen3.5-flash-02-23"),
                 [
                     "qwen/qwen3.5-flash-02-23",
-                    "qwen/qwen3.5-flash-02-23-vl",
+                    "qwen/qwen3.5-35b-a3b",
                 ],
             )
 
@@ -88,6 +90,8 @@ class CandidateModelRoutingTests(unittest.TestCase):
     def test_expensive_fallback_requires_explicit_opt_in(self):
         with patch.object(app, "ALLOW_EXPENSIVE_FALLBACKS", True), patch.object(
             app, "PROXYAPI_FALLBACK_MODELS", ["anthropic/claude-haiku-5-5"]
+        ), patch.object(
+            app, "PROXYAPI_ALLOWED_MODELS", {"qwen/qwen3.5-flash-02-23", "anthropic/claude-haiku-5-5"}
         ):
             self.assertEqual(
                 app._candidate_models("qwen/qwen3.5-flash-02-23"),
