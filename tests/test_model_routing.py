@@ -5,6 +5,14 @@ import app
 
 
 class UpstreamRetryPolicyTests(unittest.TestCase):
+    def test_json_parser_accepts_fenced_and_prefixed_object(self):
+        self.assertEqual(app._parse_json_object("```json\\n{\\\"items\\\": []}\\n```") , {"items": []})
+        self.assertEqual(app._parse_json_object("Here is the result: {\\\"items\\\": []}"), {"items": []})
+
+    def test_json_parser_rejects_non_json_answer(self):
+        with self.assertRaises(ValueError):
+            app._parse_json_object("I cannot provide that information.")
+
     def test_rate_limits_and_transient_server_errors_are_retryable(self):
         for status in (408, 409, 425, 429, 500, 502, 503, 504):
             exc = type("ProviderError", (Exception,), {"status_code": status})()

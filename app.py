@@ -3,6 +3,7 @@ import hashlib
 import logging
 import json
 import os
+import re
 import asyncio
 import base64
 import time
@@ -217,6 +218,24 @@ def _extract_message_text(content: Any) -> str:
     return ""
 
 
+def _parse_json_object(answer: str) -> dict:
+    """Accept a JSON object wrapped in harmless markdown/prose, reject everything else."""
+    cleaned = re.sub(r"<think>.*?</think>", "", str(answer or ""), flags=re.I | re.S).strip()
+    cleaned = re.sub(r"```(?:json)?", "", cleaned, flags=re.I).replace("```", "").strip()
+    candidates = [cleaned]
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start >= 0 and end > start:
+        candidates.append(cleaned[start:end + 1])
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    raise ValueError("Model response does not contain a valid JSON object")
+
+
 def _build_user_content(req: RelayRequest) -> Any:
     text_part = req.prompt.strip()
     if not req.image_base64:
@@ -377,11 +396,37 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
         raise RuntimeError("Empty response from model")
     if req.json_mode:
         try:
-            parsed_json = json.loads(answer)
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=502, detail="Model returned invalid JSON")
-        if not isinstance(parsed_json, dict):
-            raise HTTPException(status_code=502, detail="Model returned non-object JSON")
+            _parse_json_object(answer)
+        except ValueError:
+            # Some compatible models occasionally ignore JSON mode or wrap output
+            # in reasoning/prose. Retry once with a stricter, zero-temperature
+            # instruction before declaring the upstream request failed.
+            retry_kwargs = dict(kwargs)
+            retry_kwargs["temperature"] = 0.0
+            retry_kwargs["messages"] = [
+                {
+                    "role": "system",
+                    "content": str(req.system_prompt)
+                    + "\\n\\nCRITICAL OUTPUT RULE: Return exactly one valid JSON object. "
+                    + "No markdown, no code fences, no explanation, no reasoning text. "
+                    + "Use double quotes and valid JSON numbers.",
+                },
+                {"role": "user", "content": user_content},
+            ]
+            retry_resp = await client.chat.completions.create(**retry_kwargs)
+            retry_choice = (retry_resp.choices or [None])[0]
+            retry_msg = getattr(retry_choice, "message", None) if retry_choice else None
+            retry_answer = _extract_message_text(getattr(retry_msg, "content", None))
+            if not retry_answer or getattr(retry_choice, "finish_reason", None) == "length":
+                log.warning("Relay JSON repair retry returned empty/truncated output model=%s", model)
+                raise HTTPException(status_code=502, detail="Model returned invalid JSON after repair retry")
+            try:
+                _parse_json_object(retry_answer)
+            except ValueError:
+                log.warning("Relay JSON repair retry failed model=%s", model)
+                raise HTTPException(status_code=502, detail="Model returned invalid JSON after repair retry")
+            answer = retry_answer
+            usage_obj = getattr(retry_resp, "usage", None)
 
     usage_obj = getattr(resp, "usage", None)
     usage = None
@@ -450,7 +495,7 @@ async def ask(
                     continue
                 if e.status_code in (401, 403):
                     raise HTTPException(status_code=502, detail="AI Relay authentication failed upstream")
-                errors.append(f"{target_model}: HTTPException({e.status_code})")
+                errors.append(f"{target_model}: {str(e.detail)[:120]}")
                 break
             except Exception as e:
                 status = getattr(e, "status_code", None)
@@ -489,6 +534,8 @@ async def ask(
                     await asyncio.sleep(retry_after)
                     continue
                 break
+    if any("invalid JSON" in item or "invalid json" in item for item in errors):
+        raise HTTPException(status_code=502, detail="AI Relay model returned invalid JSON after repair retry")
     raise HTTPException(status_code=502, detail="AI Relay upstream error")
 
 
