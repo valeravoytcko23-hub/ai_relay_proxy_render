@@ -382,7 +382,12 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
             "chat_template_kwargs": {"enable_thinking": False},
         }
 
-    if use_json:
+    # ProxyAPI currently returns HTTP 200 for Qwen3.5 JSON-mode calls but the
+    # model's content is not valid JSON (observed in production: finish_reason=stop,
+    # 23 completion tokens, followed by a failed repair). For Qwen3.5, enforce JSON
+    # through the system prompt and validate locally instead of relying on this
+    # provider-side response_format implementation. Other models keep JSON mode.
+    if use_json and not model.lower().startswith("qwen/qwen3.5"):
         kwargs["response_format"] = {"type": "json_object"}
 
     try:
