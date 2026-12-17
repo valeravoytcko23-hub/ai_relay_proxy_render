@@ -70,6 +70,13 @@ class CandidateModelRoutingTests(unittest.TestCase):
                 ],
             )
 
+    def test_unapproved_requested_model_is_replaced_by_safe_default(self):
+        with patch.object(app, "PROXYAPI_ALLOWED_MODELS", {"qwen/qwen3.5-flash-02-23"}):
+            self.assertEqual(
+                app._candidate_models("openai/gpt-5.5-pro"),
+                ["qwen/qwen3.5-flash-02-23"],
+            )
+
     def test_legacy_claude_only_configuration_uses_safe_default(self):
         with patch.object(app, "ALLOW_EXPENSIVE_FALLBACKS", False), patch.object(
             app, "PROXYAPI_MODEL", "anthropic/claude-haiku-5-5"
