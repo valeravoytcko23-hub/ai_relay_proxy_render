@@ -494,7 +494,7 @@ async def ask(
                     continue
                 if e.status_code in (401, 403):
                     raise HTTPException(status_code=502, detail="AI Relay authentication failed upstream")
-                errors.append(f"{target_model}: HTTPException({e.status_code})")
+                errors.append(f"{target_model}: {str(e.detail)[:120]}")
                 break
             except Exception as e:
                 status = getattr(e, "status_code", None)
@@ -533,6 +533,8 @@ async def ask(
                     await asyncio.sleep(retry_after)
                     continue
                 break
+    if any("invalid JSON" in item or "invalid json" in item for item in errors):
+        raise HTTPException(status_code=502, detail="AI Relay model returned invalid JSON after repair retry")
     raise HTTPException(status_code=502, detail="AI Relay upstream error")
 
 
