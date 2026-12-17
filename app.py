@@ -494,6 +494,7 @@ async def ask(
 
     user_content = _build_user_content(req)
     errors: list[str] = []
+    model_output_failed = False
 
     for target_model in models:
         # Retry transient provider/network failures once before moving to the next model.
@@ -524,6 +525,9 @@ async def ask(
             except Exception as e:
                 status = getattr(e, "status_code", None)
                 error_type = type(e).__name__
+                safe_reason = str(e).lower()
+                if "empty response from model" in safe_reason or "truncated at max_tokens" in safe_reason:
+                    model_output_failed = True
                 errors.append(f"{target_model}: {error_type}")
                 cause = getattr(e, "__cause__", None) or getattr(e, "__context__", None)
                 cause_type = type(cause).__name__ if cause is not None else "none"
@@ -560,6 +564,10 @@ async def ask(
                 break
     if any("invalid JSON" in item or "invalid json" in item for item in errors):
         raise HTTPException(status_code=502, detail="AI Relay model returned invalid JSON after repair retry")
+    if model_output_failed:
+        # Stable, content-free category lets SnapEat avoid a paid duplicate call
+        # to the exact same model after an empty or truncated generation.
+        raise HTTPException(status_code=502, detail="AI Relay model output unavailable")
     raise HTTPException(status_code=502, detail="AI Relay upstream error")
 
 
