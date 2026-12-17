@@ -371,6 +371,12 @@ async def _call_model(client: AsyncOpenAI, model: str, req: RelayRequest, user_c
             {"role": "user", "content": user_content},
         ],
     }
+    # Qwen3.5 Flash enables reasoning by default. In non-streaming JSON calls
+    # that reasoning can consume the output budget and leave message.content empty.
+    # SnapEat needs a short structured answer, not chain-of-thought, so disable it.
+    if model.lower().startswith("qwen/qwen3.5"):
+        kwargs["extra_body"] = {"enable_thinking": False}
+
     if use_json:
         kwargs["response_format"] = {"type": "json_object"}
 
