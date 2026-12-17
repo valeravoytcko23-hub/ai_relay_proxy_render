@@ -17,6 +17,8 @@ services:
         value: "https://api.proxyapi.ru/v1"
       - key: PROXYAPI_MODEL
         value: "qwen/qwen3.5-flash-02-23"
+      - key: PROXYAPI_ALLOWED_MODELS
+        value: "qwen/qwen3.5-flash-02-23"
       - key: PROXYAPI_FALLBACK_MODELS
         value: ""
       - key: RELAY_DEFAULT_MAX_TOKENS
